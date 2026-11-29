@@ -29,25 +29,6 @@ export default function NavbarNoSearch() {
             />
           </svg>
         </Link>
-
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 shrink-0">
-          
-
-          <button
-            type="button"
-            className="px-2.5 sm:px-4 py-1 sm:py-1.5 text-[11px] sm:text-sm text-gray-200 border border-gray-500 rounded-md hover:border-gray-300 hover:text-white hover:bg-white/5 transition whitespace-nowrap"
-          >
-            เข้าสู่ระบบ
-          </button>
-
-          <button
-            type="button"
-            className="px-2.5 sm:px-4 py-1 sm:py-1.5 text-[11px] sm:text-sm text-gray-200 border border-gray-500 rounded-md hover:border-gray-300 hover:text-white hover:bg-white/5 transition whitespace-nowrap"
-          >
-            สมัครสมาชิก
-          </button>
-        </div>
       </div>
     </header>
   );

@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import NavbarNo from "@/components/์NavbarNoSearch";
+import NavbarNo from "@/components/NavbarNoSearch";
 import Footer from "@/components/Footer";
 
 export default function AboutPage() {

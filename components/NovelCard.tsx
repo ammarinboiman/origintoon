@@ -1,38 +1,52 @@
 import React from "react";
-import { ImageOff, AtSign } from "lucide-react";
-import { NovelItem } from "@/types/novel";
+import Link from "next/link";
+import Image from "next/image";
+import { AtSign } from "lucide-react";
 
-interface NovelCardProps {
-  novel: NovelItem;
-  onClick?: (novel: NovelItem) => void;
+interface DisplayNovel {
+  id: string;
+  title: string;
+  cover_url: string | null;
+  providerName: string;
+  statusLabel: string;
+  chapter_count?: number;
 }
 
-export default function NovelCard({ novel: novel, onClick }: NovelCardProps) {
+interface NovelCardProps {
+  novel: DisplayNovel;
+}
+
+export default function NovelCard({ novel }: NovelCardProps) {
   return (
-    <div
-      onClick={() => onClick?.(novel)}
-      className="group cursor-pointer flex flex-col"
-    >
-      {/* Cover Thumbnail */}
-      <div className="w-full aspect-[4/4.3] bg-[#dcdcdc] rounded-xl flex items-center justify-center mb-2 overflow-hidden group-hover:ring-2 group-hover:ring-orange-500/80 transition">
-        <ImageOff className="w-12 h-12 text-black stroke-[2]" />
+    <Link href={`/Novels/${novel.id}`} className="group cursor-pointer flex flex-col">
+      <div className="relative w-full aspect-[3/4] bg-[#dcdcdc] rounded-xl overflow-hidden mb-2 group-hover:ring-2 group-hover:ring-orange-500/80 transition">
+        {novel.cover_url ? (
+          <Image
+            src={novel.cover_url}
+            alt={novel.title}
+            fill
+            sizes="(max-width: 640px) 50vw, 25vw"
+            className="object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-gray-500 text-xs">
+            ไม่มีปก
+          </div>
+        )}
       </div>
 
-      {/* Title */}
       <h3 className="text-xs sm:text-[13px] font-bold text-white truncate group-hover:text-orange-400 transition">
         {novel.title}
       </h3>
 
-      {/* Chapter */}
       <p className="text-[11px] text-gray-400 mt-0.5">
-        Chapter : {novel.chapter}
+        {novel.statusLabel} • {novel.chapter_count ?? 0} ตอน
       </p>
 
-      {/* Author */}
       <div className="flex items-center gap-1 mt-1 text-[11px] text-[#22c55e]">
         <AtSign className="w-3 h-3 stroke-[2.2]" />
-        <span className="truncate">{novel.author}</span>
+        <span className="truncate">{novel.providerName}</span>
       </div>
-    </div>
+    </Link>
   );
 }

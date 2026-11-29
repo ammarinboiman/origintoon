@@ -1,187 +1,128 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import NovelCard from "@/components/NovelCard";
 import SearchModal from "@/components/SearchModal";
-import { MOCK_NOVELS } from "@/data/mockNovels";
-import Image from "next/image";
+import { getPublishedNovels, getFeaturedNovels } from "@/lib/novels";
+import { toDisplayNovel, STATUS_LABEL } from "@/types/novel";
+import type { Novel } from "@/types/novel";
 
-const ITEMS_PER_PAGE = 8; // แสดงหน้าละ 8 เรื่อง (4 คอลัมน์ x 2 แถว)
-const SLIDE_INTERVAL_MS = 5000; // เปลี่ยนสไลด์ทุก 5 วินาที (5000 ms) 
+const ITEMS_PER_PAGE = 8;
+const SLIDE_INTERVAL_MS = 5000;
 
-// เลือกนิยายใหม่ล่าสุด 5 เรื่องจาก Mock Data
-const FEATURED_NOVELS = [...MOCK_NOVELS]
-  .sort((a, b) => b.id - a.id)
-  .slice(0, 5);
-
+type TabStatus = "ongoing" | "completed";
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<"กำลังอัปเดต" | "จบแล้ว">("กำลังอัปเดต");
-  const [activeSlide, setActiveSlide] = useState<number>(0);
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [activeTab, setActiveTab] = useState<TabStatus>("ongoing");
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  // ใช้ useCallback เพื่อให้ onClose มี reference คงที่
-  const handleCloseSearch = useCallback(() => {
-    setIsSearchOpen(false);
-  }, []);
+  const [featured, setFeatured] = useState<Novel[]>([]);
+  const [novels, setNovels] = useState<Novel[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
 
-  // เลื่อนสไลด์อัตโนมัติทุก ๆ SLIDE_INTERVAL_MS
+  // โหลดข้อมูลจาก Supabase
   useEffect(() => {
-    if (FEATURED_NOVELS.length <= 1) return;
+    async function load() {
+      try {
+        const [featuredData, novelsData, count] = await Promise.all([
+          getFeaturedNovels(),
+          getPublishedNovels({
+            status: activeTab,
+            limit: ITEMS_PER_PAGE,
+            offset: (currentPage - 1) * ITEMS_PER_PAGE,
+          }),
+          // ต้อง import countPublishedNovels เพิ่ม
+          Promise.resolve(0), // TODO: ใส่ count จริง
+        ]);
 
+        setFeatured(featuredData);
+        setNovels(novelsData);
+        setTotalCount(count);
+      } catch (err) {
+        console.error("Failed to load novels:", err);
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [activeTab, currentPage]);
+
+  // Auto-slide banner
+  useEffect(() => {
+    if (featured.length <= 1) return;
     const timer = setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % FEATURED_NOVELS.length);
+      setActiveSlide((prev) => (prev + 1) % featured.length);
     }, SLIDE_INTERVAL_MS);
-
     return () => clearInterval(timer);
-  }, []);
+  }, [featured.length]);
 
-  // 1. กรองการ์ตูนตามแท็บที่เลือก (อัปเดต / จบแล้ว)
-  const filteredComics = MOCK_NOVELS.filter(
-    (novel) => novel.status === activeTab
-  );
+  const totalPages = Math.max(1, Math.ceil(totalCount / ITEMS_PER_PAGE));
 
-  // 2. คำนวณจำนวนหน้าทั้งหมดและตัดข้อมูลเฉพาะหน้านั้นมาแสดง
-  const totalPages = Math.max(1, Math.ceil(filteredComics.length / ITEMS_PER_PAGE));
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-  const visibleComics = filteredComics.slice(
-    startIndex,
-    startIndex + ITEMS_PER_PAGE
-  );
-
-  // 3. ฟังก์ชันเปลี่ยนแท็บ (รีเซ็ตกลับหน้า 1 เสมอ)
-  const handleTabChange = (tab: "กำลังอัปเดต" | "จบแล้ว") => {
+  const handleTabChange = (tab: TabStatus) => {
     setActiveTab(tab);
     setCurrentPage(1);
   };
 
-  // 4. ฟังก์ชันกดปุ่มซ้าย-ขวา
-  const handlePrevPage = () => {
-    setCurrentPage((prev) => Math.max(1, prev - 1));
-  };
-
-  const handleNextPage = () => {
-    setCurrentPage((prev) => Math.min(totalPages, prev + 1));
-  };
-
   return (
-    <div className="min-h-screen bg-[#1e2227] text-white flex flex-col font-sans selection:bg-orange-500 selection:text-white">
+    <div className="min-h-screen bg-[#1e2227] text-white flex flex-col font-sans">
       <Navbar onSearchClick={() => setIsSearchOpen(true)} />
-      {/* Search เช็ค */}
+
       {isSearchOpen && (
         <SearchModal
-          novels={MOCK_NOVELS}
-          onClose={handleCloseSearch}
+          novels={novels}
+          onClose={() => setIsSearchOpen(false)}
         />
       )}
 
-      {/* ================= MAIN CONTENT ================= */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-16">
-        {/* Hero Banner / Novel Carousel */}
+        {/* Hero Banner */}
         <section className="relative mb-8">
-
-          {FEATURED_NOVELS.length > 0 ? (
-            <div className="relative w-screen h-[220px] sm:h-[300px] lg:h-[380px]
-                    left-1/2 -translate-x-1/2
-                    overflow-hidden bg-[#1e2227]">
-
-              {/* Banner Image */}
+          {featured.length > 0 ? (
+            <div className="relative w-full h-[220px] sm:h-[300px] lg:h-[380px] overflow-hidden rounded-xl">
               <Image
-                src={FEATURED_NOVELS[activeSlide]?.image}
-                alt={FEATURED_NOVELS[activeSlide]?.title}
+                src={featured[activeSlide].cover_url ?? "/placeholder.jpg"}
+                alt={featured[activeSlide].title}
                 fill
                 priority
-                sizes="100vw"
                 className="object-cover"
               />
-
-              {/* Overlay Gradient */}
-              <div className="absolute inset-0 bg-gradient-to-r
-                      from-black/80 via-black/30 to-transparent" />
-
-              {/* Banner Content */}
-              <div className="absolute inset-0 flex flex-col
-                      justify-center px-8 sm:px-16 lg:px-24">
-
-                <p className="text-xs sm:text-sm text-orange-400
-                      font-semibold tracking-widest mb-3">
+              <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/30 to-transparent" />
+              <div className="absolute inset-0 flex flex-col justify-center px-8 sm:px-16 lg:px-24">
+                <p className="text-xs sm:text-sm text-orange-400 font-semibold tracking-widest mb-3">
                   ORIGINTOON • NEW NOVEL
                 </p>
-
-                <h2 className="text-xl sm:text-3xl lg:text-5xl
-                       font-extrabold text-white
-                       max-w-2xl leading-tight">
-                  {FEATURED_NOVELS[activeSlide]?.title}
+                <h2 className="text-xl sm:text-3xl lg:text-5xl font-extrabold text-white max-w-2xl leading-tight">
+                  {featured[activeSlide].title}
                 </h2>
-
                 <p className="text-sm sm:text-base text-gray-200 mt-3">
-                  Chapter {FEATURED_NOVELS[activeSlide]?.chapter}
+                  โดย {featured[activeSlide].provider?.name ?? "ไม่ทราบผู้เขียน"}
                 </p>
               </div>
 
-              {/* Previous Button */}
+              {/* Prev/Next buttons - เหมือนเดิม */}
               <button
-                type="button"
-                onClick={() =>
-                  setActiveSlide((prev) =>
-                    (prev - 1 + FEATURED_NOVELS.length) %
-                    FEATURED_NOVELS.length
-                  )
-                }
-                aria-label="Previous banner"
-                className="absolute left-4 sm:left-8 top-1/2
-                   -translate-y-1/2 bg-black/40
-                   hover:bg-black/70 text-white
-                   rounded-full p-3 transition"
+                onClick={() => setActiveSlide((prev) => (prev - 1 + featured.length) % featured.length)}
+                className="absolute left-4 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70 text-white rounded-full p-3"
               >
-                <ChevronLeft className="w-5 h-5 sm:w-7 sm:h-7" />
+                <ChevronLeft className="w-5 h-5" />
               </button>
-
-              {/* Next Button */}
               <button
-                type="button"
-                onClick={() =>
-                  setActiveSlide((prev) =>
-                    (prev + 1) % FEATURED_NOVELS.length
-                  )
-                }
-                aria-label="Next banner"
-                className="absolute right-4 sm:right-8 top-1/2
-                   -translate-y-1/2 bg-black/40
-                   hover:bg-black/70 text-white
-                   rounded-full p-3 transition"
+                onClick={() => setActiveSlide((prev) => (prev + 1) % featured.length)}
+                className="absolute right-4 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70 text-white rounded-full p-3"
               >
-                <ChevronRight className="w-5 h-5 sm:w-7 sm:h-7" />
+                <ChevronRight className="w-5 h-5" />
               </button>
-
-              {/* Pagination Dots */}
-              <div className="absolute bottom-5 left-1/2
-                      -translate-x-1/2 flex gap-2">
-
-                {FEATURED_NOVELS.map((novel, index) => (
-                  <button
-                    key={novel.id}
-                    type="button"
-                    onClick={() => setActiveSlide(index)}
-                    aria-label={`Banner ${index + 1}`}
-                    className={`h-2.5 rounded-full transition-all ${activeSlide === index
-                        ? "w-7 bg-orange-500"
-                        : "w-2.5 bg-white/50 hover:bg-white"
-                      }`}
-                  />
-                ))}
-              </div>
             </div>
           ) : (
-            <div className="w-full h-[220px] bg-[#dcdcdc]
-                    flex items-center justify-center">
-              <p className="text-gray-600">
-                ยังไม่มีนิยายสำหรับแสดง Banner
-              </p>
+            <div className="w-full h-[220px] bg-[#dcdcdc] flex items-center justify-center rounded-xl">
+              <p className="text-gray-600">ยังไม่มีนิยายสำหรับแสดง Banner</p>
             </div>
           )}
         </section>
@@ -190,10 +131,7 @@ export default function HomePage() {
         <section className="max-w-[740px] mx-auto mb-6">
           <div className="flex items-center justify-between border border-gray-600/80 rounded-lg px-4 py-2 bg-[#1e2227]">
             <div className="flex items-center gap-3">
-              <h1 className="text-xl font-extrabold text-[#f97316] tracking-wide">
-                NOVEL
-              </h1>
-              {/* แสดงเลขหน้าปัจจุบัน */}
+              <h1 className="text-xl font-extrabold text-[#f97316] tracking-wide">NOVEL</h1>
               <span className="text-xs text-gray-400">
                 หน้า {currentPage} / {totalPages}
               </span>
@@ -201,83 +139,61 @@ export default function HomePage() {
 
             <div className="flex items-center gap-2">
               <button
-                type="button"
-                onClick={() => handleTabChange("กำลังอัปเดต")}
-                className={`px-4 py-1 text-xs font-medium rounded-md transition ${activeTab === "กำลังอัปเดต"
-                  ? "bg-[#0d6efd] text-white border border-[#0d6efd]"
-                  : "bg-transparent text-gray-300 border border-gray-500 hover:border-gray-300"
-                  }`}
+                onClick={() => handleTabChange("ongoing")}
+                className={`px-4 py-1 text-xs font-medium rounded-md transition ${
+                  activeTab === "ongoing"
+                    ? "bg-[#0d6efd] text-white"
+                    : "bg-transparent text-gray-300 border border-gray-500"
+                }`}
               >
-                กำลังอัปเดต
+                {STATUS_LABEL.ongoing}
               </button>
               <button
-                type="button"
-                onClick={() => handleTabChange("จบแล้ว")}
-                className={`px-4 py-1 text-xs font-medium rounded-md transition ${activeTab === "จบแล้ว"
-                  ? "bg-[#0d6efd] text-white border border-[#0d6efd]"
-                  : "bg-transparent text-gray-300 border border-gray-500 hover:border-gray-300"
-                  }`}
+                onClick={() => handleTabChange("completed")}
+                className={`px-4 py-1 text-xs font-medium rounded-md transition ${
+                  activeTab === "completed"
+                    ? "bg-[#0d6efd] text-white"
+                    : "bg-transparent text-gray-300 border border-gray-500"
+                }`}
               >
-                จบแล้ว
+                {STATUS_LABEL.completed}
               </button>
             </div>
           </div>
         </section>
 
-        {/* Comic Grid with Side Navigation Arrows */}
+        {/* Novel Grid */}
         <section className="relative max-w-[820px] mx-auto flex items-center">
-          {/* Left Arrow */}
           <button
-            type="button"
-            onClick={handlePrevPage}
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            aria-label="Previous page"
-            className="hidden sm:flex items-center justify-center transition pr-2 disabled:opacity-25 disabled:cursor-not-allowed hover:scale-110"
+            className="hidden sm:flex disabled:opacity-25"
           >
-            <ChevronLeft className="w-7 h-7 text-white stroke-[2.5]" />
+            <ChevronLeft className="w-7 h-7 text-white" />
           </button>
 
-          {/* 4x2 Card Grid */}
           <div className="flex-1 max-w-[740px] mx-auto grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-6">
-            {visibleComics.map((novel) => (
-              <NovelCard key={novel.id} novel={novel} />
-            ))}
+            {loading ? (
+              <p className="col-span-full text-center text-gray-400 py-10">กำลังโหลด...</p>
+            ) : novels.length > 0 ? (
+              novels.map((novel) => (
+                <NovelCard key={novel.id} novel={toDisplayNovel(novel)} />
+              ))
+            ) : (
+              <p className="col-span-full text-center text-gray-400 py-10">
+                ยังไม่มีนิยายในหมวดนี้
+              </p>
+            )}
           </div>
 
-          {/* Right Arrow */}
           <button
-            type="button"
-            onClick={handleNextPage}
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            aria-label="Next page"
-            className="hidden sm:flex items-center justify-center transition pl-2 disabled:opacity-25 disabled:cursor-not-allowed hover:scale-110"
+            className="hidden sm:flex disabled:opacity-25"
           >
-            <ChevronRight className="w-7 h-7 text-white stroke-[2.5]" />
+            <ChevronRight className="w-7 h-7 text-white" />
           </button>
         </section>
-
-        {/* ปุ่มเปลี่ยนหน้าสำหรับหน้าจอมือถือ */}
-        <div className="flex sm:hidden items-center justify-center gap-4 mt-8">
-          <button
-            type="button"
-            onClick={handlePrevPage}
-            disabled={currentPage === 1}
-            className="px-3 py-1.5 text-xs border border-gray-500 rounded-md disabled:opacity-30"
-          >
-            ก่อนหน้า
-          </button>
-          <span className="text-xs text-gray-300">
-            {currentPage} / {totalPages}
-          </span>
-          <button
-            type="button"
-            onClick={handleNextPage}
-            disabled={currentPage === totalPages}
-            className="px-3 py-1.5 text-xs border border-gray-500 rounded-md disabled:opacity-30"
-          >
-            ถัดไป
-          </button>
-        </div>
       </main>
 
       <Footer />
