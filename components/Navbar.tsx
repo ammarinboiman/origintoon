@@ -51,10 +51,16 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
         </Link>
 
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          <Link href="/messages" aria-label="กล่องจดหมาย" className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md">
-            <Mail className="w-4 h-4" />
-            <span className="hidden sm:inline">ข้อความ</span>
-          </Link>
+          {user && (
+            <Link
+              href="/messages"
+              aria-label="กล่องจดหมาย"
+              className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
+            >
+              <Mail className="w-4 h-4" />
+              <span className="hidden sm:inline">ข้อความ</span>
+            </Link>
+          )}
           <button
             onClick={onSearchClick}
             className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
