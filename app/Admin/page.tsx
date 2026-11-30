@@ -1,0 +1,1047 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Shield,
+  BookOpen,
+  Users,
+  MessageSquareWarning,
+  Ticket,
+  CheckCircle2,
+  XCircle,
+  Trash2,
+  ExternalLink,
+  LogOut,
+  Search,
+  Send,
+} from "lucide-react";
+import { supabase } from "@/lib/supabase";
+
+type RoleType = "reader" | "translator" | "admin";
+type ApprovalStatus = "pending" | "approved" | "rejected";
+
+interface ProfileRow {
+  id: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  role: RoleType;
+  created_at: string;
+}
+
+interface NovelRow {
+  id: string;
+  provider_id: string | null;
+  title: string;
+  author: string | null;
+  synopsis: string | null;
+  cover_url: string | null;
+  status: string;
+  approval_status: ApprovalStatus;
+  is_nsfw: boolean;
+  created_at: string;
+  providers: {
+    name: string;
+    owner_id: string;
+  } | null;
+}
+
+interface TicketRow {
+  id: string;
+  user_id: string;
+  type: string;
+  target_id: string | null;
+  title: string;
+  details: string | null;
+  status: ApprovalStatus;
+  admin_note: string | null;
+  created_at: string;
+  profiles: {
+    display_name: string | null;
+  } | null;
+}
+
+interface CommentRow {
+  id: string;
+  user_id: string;
+  novel_id: string;
+  content: string;
+  created_at: string;
+  profiles: {
+    display_name: string | null;
+  } | null;
+  novels: {
+    title: string;
+  } | null;
+}
+
+type ActionModalState =
+  | {
+      mode: "reject_novel";
+      novel: NovelRow;
+    }
+  | {
+      mode: "delete_novel";
+      novel: NovelRow;
+    }
+  | {
+      mode: "delete_comment";
+      comment: CommentRow;
+    }
+  | null;
+
+export default function AdminDashboardPage() {
+  const router = useRouter();
+  const [adminId, setAdminId] = useState<string | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  const [activeTab, setActiveTab] = useState<
+    "novels" | "tickets" | "comments" | "users"
+  >("novels");
+
+  const [novels, setNovels] = useState<NovelRow[]>([]);
+  const [tickets, setTickets] = useState<TicketRow[]>([]);
+  const [comments, setComments] = useState<CommentRow[]>([]);
+  const [users, setUsers] = useState<ProfileRow[]>([]);
+
+  const [novelFilter, setNovelFilter] = useState<"all" | ApprovalStatus>("pending");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [loadingData, setLoadingData] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Modal กรอกเหตุผลส่งข้อความทางเดียวจากแอดมิน
+  const [actionModal, setActionModal] = useState<ActionModalState>(null);
+  const [reasonNote, setReasonNote] = useState("");
+
+  // 1. ตรวจสอบสิทธิ์แอดมิน (Login + profiles.role === 'admin')
+  useEffect(() => {
+    let cancelled = false;
+
+    const verifyAdminAccess = async () => {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        if (!cancelled) router.replace("/Login");
+        return;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("id, role")
+        .eq("id", user.id)
+        .single();
+
+      if (profileError || !profile || profile.role !== "admin") {
+        if (!cancelled) router.replace("/");
+        return;
+      }
+
+      if (!cancelled) {
+        setAdminId(user.id);
+        setAuthChecking(false);
+      }
+    };
+
+    verifyAdminAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  // 2. โหลดข้อมูลทั้งหมดสำหรับหลังบ้าน
+  const fetchAllAdminData = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      const [novelsRes, ticketsRes, commentsRes, usersRes] = await Promise.all([
+        supabase
+          .from("novels")
+          .select(
+            "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, providers(name, owner_id)"
+          )
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("tickets")
+          .select(
+            "id, user_id, type, target_id, title, details, status, admin_note, created_at, profiles!tickets_user_id_fkey(display_name)"
+          )
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("comments")
+          .select(
+            "id, user_id, novel_id, content, created_at, profiles(display_name), novels(title)"
+          )
+          .order("created_at", { ascending: false })
+          .limit(50),
+        supabase
+          .from("profiles")
+          .select("id, display_name, avatar_url, role, created_at")
+          .order("created_at", { ascending: false }),
+      ]);
+
+      if (novelsRes.error) throw novelsRes.error;
+      if (ticketsRes.error) throw ticketsRes.error;
+      if (commentsRes.error) throw commentsRes.error;
+      if (usersRes.error) throw usersRes.error;
+
+      setNovels((novelsRes.data as unknown as NovelRow[]) || []);
+      setTickets((ticketsRes.data as unknown as TicketRow[]) || []);
+      setComments((commentsRes.data as unknown as CommentRow[]) || []);
+      setUsers((usersRes.data as ProfileRow[]) || []);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof Error
+            ? `โหลดข้อมูลไม่สำเร็จ: ${err.message}`
+            : "เกิดข้อผิดพลาดในการโหลดข้อมูล",
+      });
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authChecking || !adminId) return;
+
+    const loadTimer = window.setTimeout(() => {
+      void fetchAllAdminData();
+    }, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, [authChecking, adminId, fetchAllAdminData]);
+
+  // Helper: ส่งข้อความแจ้งเตือนทางเดียวจากแอดมินผ่านตาราง tickets
+  const sendOneWayAdminNotice = async (params: {
+    recipientUserId: string;
+    targetId?: string | null;
+    title: string;
+    adminNote: string;
+    status?: ApprovalStatus;
+  }) => {
+    if (!adminId) return;
+
+    // ถ้ามี ticket ที่ค้างอยู่ของ target นี้ให้อัปเดตกลับไปพร้อม admin_note
+    if (params.targetId) {
+      const { data: existingTickets } = await supabase
+        .from("tickets")
+        .select("id")
+        .eq("target_id", params.targetId)
+        .eq("status", "pending");
+
+      if (existingTickets && existingTickets.length > 0) {
+        const ids = existingTickets.map((t) => t.id);
+        await supabase
+          .from("tickets")
+          .update({
+            status: params.status || "rejected",
+            admin_note: params.adminNote,
+            reviewed_by: adminId,
+            updated_at: new Date().toISOString(),
+          })
+          .in("id", ids);
+        return;
+      }
+    }
+
+    // ถ้าไม่มี ticket ค้างอยู่ ให้สร้างรายการแจ้งเตือนจากแอดมินส่งตรงถึงผู้ใช้
+    const { error: insertError } = await supabase.from("tickets").insert({
+      user_id: params.recipientUserId,
+      type: "admin_notice",
+      target_id: params.targetId ?? null,
+      title: params.title,
+      details: "ข้อความแจ้งเตือนทางเดียวจากผู้ดูแลระบบ",
+      status: params.status || "rejected",
+      admin_note: params.adminNote,
+      reviewed_by: adminId,
+    });
+
+    if (insertError) throw insertError;
+  };
+
+  // อนุมัตินิยาย
+  const handleApproveNovel = async (novel: NovelRow) => {
+    if (!adminId) return;
+    setFeedback(null);
+    setBusyId(novel.id);
+
+    try {
+      const { error: updateError } = await supabase
+        .from("novels")
+        .update({
+          approval_status: "approved",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", novel.id);
+
+      if (updateError) throw updateError;
+
+      const ownerId = novel.providers?.owner_id;
+      if (ownerId) {
+        await sendOneWayAdminNotice({
+          recipientUserId: ownerId,
+          targetId: novel.id,
+          title: `อนุมัติเรื่อง: ${novel.title}`,
+          adminNote: "ผลงานของคุณผ่านการตรวจสอบและเผยแพร่บน OriginTOON เรียบร้อยแล้ว",
+          status: "approved",
+        });
+      }
+
+      setFeedback({
+        type: "success",
+        text: `อนุมัติเรื่อง "${novel.title}" เรียบร้อยแล้ว`,
+      });
+      await fetchAllAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "อนุมัติไม่สำเร็จ",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // ยืนยันการไม่อนุมัติ / ลบนิยาย / ลบคอมเมนต์ พร้อมเหตุผล
+  const handleConfirmActionWithNote = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    if (!actionModal || !adminId) return;
+
+    const trimmedNote = reasonNote.trim();
+    if (!trimmedNote) {
+      setFeedback({
+        type: "error",
+        text: "กรุณาระบุเหตุผลเพื่อส่งแจ้งเตือนไปยังผู้ใช้งาน",
+      });
+      return;
+    }
+
+    setFeedback(null);
+
+    if (actionModal.mode === "reject_novel") {
+      const { novel } = actionModal;
+      setBusyId(novel.id);
+      try {
+        const { error: updateError } = await supabase
+          .from("novels")
+          .update({
+            approval_status: "rejected",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", novel.id);
+
+        if (updateError) throw updateError;
+
+        const ownerId = novel.providers?.owner_id;
+        if (ownerId) {
+          await sendOneWayAdminNotice({
+            recipientUserId: ownerId,
+            targetId: novel.id,
+            title: `ไม่อนุมัติเรื่อง: ${novel.title}`,
+            adminNote: `เหตุผลที่ไม่ผ่านการอนุมัติ: ${trimmedNote}`,
+            status: "rejected",
+          });
+        }
+
+        setFeedback({
+          type: "success",
+          text: `ปฏิเสธเรื่อง "${novel.title}" และส่งเหตุผลให้นักเขียนแล้ว`,
+        });
+        setActionModal(null);
+        setReasonNote("");
+        await fetchAllAdminData();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text: err instanceof Error ? err.message : "ดำเนินการไม่สำเร็จ",
+        });
+      } finally {
+        setBusyId(null);
+      }
+    }
+
+    if (actionModal.mode === "delete_novel") {
+      const { novel } = actionModal;
+      setBusyId(novel.id);
+      try {
+        const ownerId = novel.providers?.owner_id;
+
+        const { error: deleteError } = await supabase
+          .from("novels")
+          .delete()
+          .eq("id", novel.id);
+
+        if (deleteError) throw deleteError;
+
+        if (ownerId) {
+          await sendOneWayAdminNotice({
+            recipientUserId: ownerId,
+            targetId: null,
+            title: `แจ้งลบนิยายเรื่อง: ${novel.title}`,
+            adminNote: `ผลงานของคุณถูกลบออกจากระบบ เนื่องจาก: ${trimmedNote}`,
+            status: "rejected",
+          });
+        }
+
+        setFeedback({
+          type: "success",
+          text: `ลบเรื่อง "${novel.title}" และส่งข้อความแจ้งเตือนเจ้าของผลงานแล้ว`,
+        });
+        setActionModal(null);
+        setReasonNote("");
+        await fetchAllAdminData();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text: err instanceof Error ? err.message : "ลบนิยายไม่สำเร็จ",
+        });
+      } finally {
+        setBusyId(null);
+      }
+    }
+
+    if (actionModal.mode === "delete_comment") {
+      const { comment } = actionModal;
+      setBusyId(comment.id);
+      try {
+        const { error: deleteError } = await supabase
+          .from("comments")
+          .delete()
+          .eq("id", comment.id);
+
+        if (deleteError) throw deleteError;
+
+        await sendOneWayAdminNotice({
+          recipientUserId: comment.user_id,
+          targetId: comment.novel_id,
+          title: `แจ้งลบความคิดเห็นในเรื่อง: ${comment.novels?.title || "นิยาย"}`,
+          adminNote: `ความคิดเห็นของคุณ ("${comment.content.slice(0, 60)}...") ถูกลบเนื่องจาก: ${trimmedNote}`,
+          status: "rejected",
+        });
+
+        setFeedback({
+          type: "success",
+          text: "ลบความคิดเห็นที่ไม่เหมาะสมและส่งแจ้งเตือนผู้ใช้แล้ว",
+        });
+        setActionModal(null);
+        setReasonNote("");
+        await fetchAllAdminData();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text: err instanceof Error ? err.message : "ลบคอมเมนต์ไม่สำเร็จ",
+        });
+      } finally {
+        setBusyId(null);
+      }
+    }
+  };
+
+  // เปลี่ยน Role สมาชิก
+  const handleChangeUserRole = async (targetUser: ProfileRow, newRole: RoleType) => {
+    if (targetUser.role === newRole) return;
+    if (targetUser.id === adminId && newRole !== "admin") {
+      setFeedback({
+        type: "error",
+        text: "ไม่สามารถลดสิทธิ์บัญชีแอดมินของตัวเองได้",
+      });
+      return;
+    }
+
+    setFeedback(null);
+    setBusyId(targetUser.id);
+    try {
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({ role: newRole })
+        .eq("id", targetUser.id);
+
+      if (updateError) throw updateError;
+
+      setFeedback({
+        type: "success",
+        text: `เปลี่ยนสิทธิ์ของ ${targetUser.display_name || targetUser.id.slice(0, 8)} เป็น "${newRole}" แล้ว`,
+      });
+      await fetchAllAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "เปลี่ยนสิทธิ์ไม่สำเร็จ",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#181c22] text-white flex items-center justify-center">
+        <p className="text-sm text-gray-300">กำลังตรวจสอบสิทธิ์ผู้ดูแลระบบ...</p>
+      </div>
+    );
+  }
+
+  const pendingNovelsCount = novels.filter(
+    (n) => n.approval_status === "pending"
+  ).length;
+  const pendingTicketsCount = tickets.filter(
+    (t) => t.status === "pending"
+  ).length;
+
+  const filteredNovels = novels.filter((n) => {
+    const matchStatus =
+      novelFilter === "all" || n.approval_status === novelFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      n.title.toLowerCase().includes(q) ||
+      (n.providers?.name || "").toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
+
+  const filteredUsers = users.filter((u) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (u.display_name || "").toLowerCase().includes(q) ||
+      u.id.toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="min-h-screen bg-[#181c22] text-white font-sans">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-40 bg-[#1e2227]/95 backdrop-blur border-b border-gray-700/80">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Shield className="w-6 h-6 text-[#f97316]" />
+            <div>
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight">
+                Origin<span className="text-[#FFEBCD]">TOON</span>{" "}
+                <span className="text-[#f97316]">ADMIN</span>
+              </h1>
+              <p className="text-[11px] text-gray-400">
+                ระบบจัดการอนุมัตินิยาย สมาชิก และข้อความแจ้งเตือน
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/"
+              className="px-3 py-1.5 rounded-md bg-[#2a303a] hover:bg-[#353d49] text-xs font-semibold text-gray-200 transition"
+            >
+              กลับหน้าหลัก
+            </Link>
+            <button
+              type="button"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                router.replace("/Login");
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-950/70 hover:bg-red-900 border border-red-800 text-xs font-semibold text-red-200 transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>ออกจากระบบ</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* สรุปตัวเลขสำคัญ */}
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">นิยายรออนุมัติ</p>
+            <p className="text-2xl font-extrabold text-[#f97316] mt-1">
+              {pendingNovelsCount}
+            </p>
+          </div>
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">นิยายทั้งหมดในระบบ</p>
+            <p className="text-2xl font-extrabold text-white mt-1">
+              {novels.length}
+            </p>
+          </div>
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">คำขอ / Tickets ค้างตรวจ</p>
+            <p className="text-2xl font-extrabold text-amber-400 mt-1">
+              {pendingTicketsCount}
+            </p>
+          </div>
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">สมาชิกทั้งหมด</p>
+            <p className="text-2xl font-extrabold text-sky-400 mt-1">
+              {users.length}
+            </p>
+          </div>
+        </section>
+
+        {/* แถบแจ้งเตือนผลลัพธ์ */}
+        {feedback && (
+          <div
+            role="status"
+            className={`rounded-lg px-4 py-3 text-sm border flex items-center justify-between ${
+              feedback.type === "success"
+                ? "bg-green-950/60 border-green-700 text-green-200"
+                : "bg-red-950/60 border-red-700 text-red-200"
+            }`}
+          >
+            <span>{feedback.text}</span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-xs underline opacity-80 hover:opacity-100"
+            >
+              ปิด
+            </button>
+          </div>
+        )}
+
+        {/* แถบเลือกเมนูจัดการ + ช่องค้นหา */}
+        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-[#1e2530] border border-gray-700/70 rounded-xl p-3">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("novels")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                activeTab === "novels"
+                  ? "bg-[#f97316] text-white"
+                  : "bg-[#27303f] text-gray-300 hover:text-white"
+              }`}
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>อนุมัติ / ลบนิยาย ({pendingNovelsCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("tickets")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                activeTab === "tickets"
+                  ? "bg-[#f97316] text-white"
+                  : "bg-[#27303f] text-gray-300 hover:text-white"
+              }`}
+            >
+              <Ticket className="w-4 h-4" />
+              <span>ประวัติคำขอ / แจ้งเตือน ({tickets.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("comments")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                activeTab === "comments"
+                  ? "bg-[#f97316] text-white"
+                  : "bg-[#27303f] text-gray-300 hover:text-white"
+              }`}
+            >
+              <MessageSquareWarning className="w-4 h-4" />
+              <span>จัดการคอมเมนต์ ({comments.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("users")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                activeTab === "users"
+                  ? "bg-[#f97316] text-white"
+                  : "bg-[#27303f] text-gray-300 hover:text-white"
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span>จัดการผู้ใช้ & Role ({users.length})</span>
+            </button>
+          </div>
+
+          <div className="relative w-full md:w-64">
+            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ค้นหาชื่อเรื่อง / สมาชิก..."
+              className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#14181f] border border-gray-600 text-xs sm:text-sm text-white outline-none focus:border-[#f97316]"
+            />
+          </div>
+        </section>
+
+        {/* เนื้อหาแต่ละแท็บ */}
+        {loadingData ? (
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-10 text-center text-sm text-gray-400">
+            กำลังโหลดข้อมูลจากฐานข้อมูล...
+          </div>
+        ) : (
+          <>
+            {/* แท็บ 1: อนุมัติ / จัดการนิยาย */}
+            {activeTab === "novels" && (
+              <section className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { key: "pending", label: "รออนุมัติ (pending)" },
+                      { key: "approved", label: "อนุมัติแล้ว (approved)" },
+                      { key: "rejected", label: "ไม่อนุมัติ (rejected)" },
+                      { key: "all", label: "ทั้งหมด" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setNovelFilter(item.key)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        novelFilter === item.key
+                          ? "bg-orange-500/20 border-[#f97316] text-[#f97316]"
+                          : "bg-[#1e2530] border-gray-700 text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredNovels.length === 0 ? (
+                  <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-8 text-center text-sm text-gray-400">
+                    ไม่พบรายการนิยายในหมวดนี้
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredNovels.map((novel) => (
+                      <div
+                        key={novel.id}
+                        className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                                novel.approval_status === "approved"
+                                  ? "bg-green-950 text-green-300 border border-green-700"
+                                  : novel.approval_status === "rejected"
+                                  ? "bg-red-950 text-red-300 border border-red-700"
+                                  : "bg-amber-950 text-amber-300 border border-amber-700"
+                              }`}
+                            >
+                              {novel.approval_status}
+                            </span>
+                            {novel.is_nsfw && (
+                              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-pink-950 text-pink-300 border border-pink-700">
+                                18+
+                              </span>
+                            )}
+                            <h2 className="text-base font-bold text-white">
+                              {novel.title}
+                            </h2>
+                          </div>
+
+                          <p className="text-xs text-gray-300">
+                            ค่าย/ผู้เขียน:{" "}
+                            <span className="font-semibold text-[#FFEBCD]">
+                              {novel.providers?.name || novel.author || "ไม่ระบุ"}
+                            </span>{" "}
+                            • ส่งเมื่อ{" "}
+                            {new Date(novel.created_at).toLocaleString("th-TH")}
+                          </p>
+
+                          {novel.synopsis && (
+                            <p className="text-xs text-gray-400 line-clamp-2 max-w-3xl">
+                              {novel.synopsis}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Link
+                            href={`/Novels/${novel.id}`}
+                            target="_blank"
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>ดูหน้าเรื่อง</span>
+                          </Link>
+
+                          {novel.approval_status !== "approved" && (
+                            <button
+                              type="button"
+                              disabled={busyId === novel.id}
+                              onClick={() => handleApproveNovel(novel)}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>อนุมัติ</span>
+                            </button>
+                          )}
+
+                          {novel.approval_status !== "rejected" && (
+                            <button
+                              type="button"
+                              disabled={busyId === novel.id}
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({ mode: "reject_novel", novel });
+                              }}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>ไม่อนุมัติ</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busyId === novel.id}
+                            onClick={() => {
+                              setReasonNote("");
+                              setActionModal({ mode: "delete_novel", novel });
+                            }}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ลบนิยาย</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* แท็บ 2: ประวัติคำขอและข้อความแจ้งเตือนทางเดียว (tickets) */}
+            {activeTab === "tickets" && (
+              <section className="space-y-3">
+                {tickets.length === 0 ? (
+                  <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-8 text-center text-sm text-gray-400">
+                    ยังไม่มีรายการคำขอหรือข้อความแจ้งเตือน
+                  </div>
+                ) : (
+                  tickets.map((t) => (
+                    <div
+                      key={t.id}
+                      className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-gray-700 text-[11px] font-semibold">
+                            {t.type}
+                          </span>
+                          <h3 className="text-sm font-bold text-white">
+                            {t.title}
+                          </h3>
+                        </div>
+                        <span className="text-xs text-gray-400">
+                          ผู้รับ: {t.profiles?.display_name || t.user_id.slice(0, 8)} •{" "}
+                          {new Date(t.created_at).toLocaleString("th-TH")}
+                        </span>
+                      </div>
+
+                      {t.details && (
+                        <p className="text-xs text-gray-300">{t.details}</p>
+                      )}
+
+                      {t.admin_note && (
+                        <div className="rounded-lg bg-[#141920] border border-orange-500/40 px-3 py-2 text-xs text-orange-200">
+                          <span className="font-bold text-[#f97316]">
+                            ข้อความจากแอดมิน:{" "}
+                          </span>
+                          {t.admin_note}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {/* แท็บ 3: จัดการคอมเมนต์ที่ไม่เหมาะสม */}
+            {activeTab === "comments" && (
+              <section className="space-y-3">
+                {comments.length === 0 ? (
+                  <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-8 text-center text-sm text-gray-400">
+                    ยังไม่มีความคิดเห็นในระบบ
+                  </div>
+                ) : (
+                  comments.map((c) => (
+                    <div
+                      key={c.id}
+                      className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <p className="text-xs text-gray-400">
+                          โดย{" "}
+                          <span className="text-white font-semibold">
+                            {c.profiles?.display_name || c.user_id.slice(0, 8)}
+                          </span>{" "}
+                          ในเรื่อง{" "}
+                          <span className="text-[#FFEBCD]">
+                            {c.novels?.title || "-"}
+                          </span>{" "}
+                          • {new Date(c.created_at).toLocaleString("th-TH")}
+                        </p>
+                        <p className="text-sm text-gray-200">{c.content}</p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busyId === c.id}
+                        onClick={() => {
+                          setReasonNote("");
+                          setActionModal({ mode: "delete_comment", comment: c });
+                        }}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition shrink-0 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>ลบ & แจ้งเหตุผล</span>
+                      </button>
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {/* แท็บ 4: จัดการผู้ใช้และ Role */}
+            {activeTab === "users" && (
+              <section className="bg-[#1e2530] border border-gray-700/70 rounded-xl overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-700 text-gray-400 bg-[#181e27]">
+                      <th className="py-3 px-4">ชื่อผู้ใช้</th>
+                      <th className="py-3 px-4">User ID</th>
+                      <th className="py-3 px-4">สิทธิ์ปัจจุบัน (Role)</th>
+                      <th className="py-3 px-4">เปลี่ยนสิทธิ์</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => (
+                      <tr
+                        key={u.id}
+                        className="border-b border-gray-800 hover:bg-[#242c39]"
+                      >
+                        <td className="py-3 px-4 font-semibold text-white">
+                          {u.display_name || "(ไม่มีชื่อแสดงผล)"}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-gray-400">
+                          {u.id.slice(0, 12)}...
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded text-xs font-bold ${
+                              u.role === "admin"
+                                ? "bg-orange-950 text-orange-300 border border-orange-700"
+                                : u.role === "translator"
+                                ? "bg-sky-950 text-sky-300 border border-sky-700"
+                                : "bg-gray-800 text-gray-300"
+                            }`}
+                          >
+                            {u.role}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <select
+                            aria-label={`เปลี่ยนสิทธิ์ของ ${u.display_name || u.id}`}
+                            disabled={busyId === u.id}
+                            value={u.role}
+                            onChange={(e) =>
+                              handleChangeUserRole(
+                                u,
+                                e.target.value as RoleType
+                              )
+                            }
+                            className="bg-[#14181f] border border-gray-600 rounded-md px-2.5 py-1 text-xs text-white outline-none focus:border-[#f97316]"
+                          >
+                            <option value="reader">reader</option>
+                            <option value="translator">translator</option>
+                            <option value="admin">admin</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Modal กรอกเหตุผลเพื่อส่งข้อความทางเดียวจากแอดมิน */}
+      {actionModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
+          onClick={() => !busyId && setActionModal(null)}
+        >
+          <div
+            className="w-full max-w-md bg-[#1e293b] border border-gray-600 rounded-xl p-5 text-white shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-base font-bold text-[#f97316]">
+              {actionModal.mode === "reject_novel" &&
+                `ไม่อนุมัติเรื่อง: ${actionModal.novel.title}`}
+              {actionModal.mode === "delete_novel" &&
+                `ยืนยันลบนิยายเรื่อง: ${actionModal.novel.title}`}
+              {actionModal.mode === "delete_comment" &&
+                "ยืนยันลบความคิดเห็นที่ไม่เหมาะสม"}
+            </h2>
+
+            <p className="text-xs text-gray-300">
+              ข้อความนี้จะถูกส่งไปยังกล่องแจ้งเตือนของเจ้าของผลงาน/ผู้ใช้แบบทางเดียวเพื่อให้ทราบเหตุผล
+            </p>
+
+            <form onSubmit={handleConfirmActionWithNote} className="space-y-3">
+              <div>
+                <label
+                  htmlFor="admin-reason"
+                  className="block text-xs font-semibold text-gray-200 mb-1"
+                >
+                  ระบุเหตุผลจากแอดมิน *
+                </label>
+                <textarea
+                  id="admin-reason"
+                  rows={3}
+                  required
+                  autoFocus
+                  value={reasonNote}
+                  onChange={(e) => setReasonNote(e.target.value)}
+                  placeholder="เช่น เนื้อหาละเมิดลิขสิทธิ์ / ใช้คำไม่เหมาะสม / ข้อมูลไม่ครบถ้วน..."
+                  className="w-full rounded-lg bg-[#0f172a] border border-gray-600 p-2.5 text-sm text-white outline-none focus:border-[#f97316]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(busyId)}
+                  onClick={() => setActionModal(null)}
+                  className="px-3.5 py-1.5 rounded-lg bg-gray-600 hover:bg-gray-500 text-xs font-semibold transition"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(busyId)}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#f97316] hover:bg-orange-600 text-xs font-bold text-white transition disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {busyId ? "กำลังดำเนินการ..." : "ยืนยันและส่งข้อความแจ้งเตือน"}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

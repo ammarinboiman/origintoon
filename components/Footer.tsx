@@ -65,7 +65,7 @@ export default function Footer() {
         {/* ส่วนล่าง: เครดิตและลิขสิทธิ์ */}
         <div className="pt-5 flex flex-col items-center justify-center gap-2 text-center text-xs text-gray-400">
           <p className="font-medium text-gray-300">
-            "Since 2026 · Created by AUN and POND"
+            Since 2026 · Created by AUN and POND
           </p>
           <p className="text-[11px] text-gray-500">
             © 2026 OriginTOON. All rights reserved.

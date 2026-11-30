@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
+
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
@@ -12,7 +13,11 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
     default: "OriginTOON — อ่านนิยายฟรี สร้างนิยายฟรี",
     template: "%s | OriginTOON",   // ← สำคัญมากสำหรับ SEO หน้า detail
