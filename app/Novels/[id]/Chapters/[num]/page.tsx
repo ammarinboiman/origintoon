@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -14,7 +14,7 @@ interface ChapterData {
   views: number;
 }
 
-export default function ReadChapterPage() {
+function ReadChapterPageContent() {
   const params = useParams<{ id: string; num: string }>();
   const novelId = params.id;
   const chapterNum = Number(params.num);
@@ -80,5 +80,15 @@ export default function ReadChapterPage() {
         {chapter.content}
       </article>
     </main>
+  );
+}
+
+export default function ReadChapterPage() {
+  return (
+    <Suspense
+      fallback={<div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>}
+    >
+      <ReadChapterPageContent />
+    </Suspense>
   );
 }

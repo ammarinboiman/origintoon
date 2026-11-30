@@ -43,10 +43,12 @@ function isSafeUrl(url: string | null): url is string {
   );
 }
 
-function ProfilePageContent() {
+function ProfilePageContent({
+  requestedUserId,
+}: {
+  requestedUserId: string | null;
+}) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const requestedUserId = searchParams.get("userId")?.trim() || null;
 
   const [loading, setLoading] = useState(true);
   const [member, setMember] = useState<MemberInfo | null>(null);
@@ -56,10 +58,6 @@ function ProfilePageContent() {
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const novelsPerPage = 5;
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [requestedUserId]);
 
   useEffect(() => {
     let isCancelled = false;
@@ -515,6 +513,18 @@ function ProfilePageContent() {
   );
 }
 
+function ProfilePageWithSearchParams() {
+  const searchParams = useSearchParams();
+  const requestedUserId = searchParams.get("userId")?.trim() || null;
+
+  return (
+    <ProfilePageContent
+      key={requestedUserId ?? "own-profile"}
+      requestedUserId={requestedUserId}
+    />
+  );
+}
+
 export default function ProfilePage() {
   return (
     <Suspense
@@ -524,7 +534,7 @@ export default function ProfilePage() {
         </div>
       }
     >
-      <ProfilePageContent />
+      <ProfilePageWithSearchParams />
     </Suspense>
   );
 }

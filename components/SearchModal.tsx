@@ -29,8 +29,10 @@ export default function SearchModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<SearchTab>("all");
-  const [users, setUsers] = useState<SearchUser[]>(initialUsers ?? []);
-  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [fetchedUsers, setFetchedUsers] = useState<SearchUser[]>([]);
+  const [hasFetchedUsers, setHasFetchedUsers] = useState(false);
+  const users = initialUsers ?? fetchedUsers;
+  const loadingUsers = !initialUsers && !hasFetchedUsers;
 
   // ปิด Modal เมื่อกด Escape
   useEffect(() => {
@@ -43,24 +45,22 @@ export default function SearchModal({
 
   // โหลดรายชื่อผู้ใช้งานจากตาราง profiles หากไม่ได้ส่ง users เข้ามาทาง props
   useEffect(() => {
-    if (initialUsers) {
-      setUsers(initialUsers);
-      return;
-    }
+    if (initialUsers) return;
 
     let isMounted = true;
     const fetchProfiles = async () => {
-      setLoadingUsers(true);
       const { data, error } = await supabase
         .from("profiles")
         .select("id, display_name, avatar_url")
         .limit(100);
 
       if (!isMounted) return;
-      if (!error && data) {
-        setUsers(data as SearchUser[]);
+      if (error) {
+        console.error("Unable to load profiles:", error);
+      } else if (data) {
+        setFetchedUsers(data as SearchUser[]);
       }
-      setLoadingUsers(false);
+      setHasFetchedUsers(true);
     };
 
     fetchProfiles();
