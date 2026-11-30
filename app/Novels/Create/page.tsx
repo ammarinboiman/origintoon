@@ -4,24 +4,37 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
-interface ProviderItem {
+interface ProviderOption {
   id: string;
   name: string;
 }
 
+const COVER_BUCKET = "covers";
+const MAX_COVER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
 export default function CreateNovelPage() {
   const router = useRouter();
-  const [providers, setProviders] = useState<ProviderItem[]>([]);
-  const [providerId, setProviderId] = useState("");
-  const [title, setTitle] = useState("");
-  const [altTitlesRaw, setAltTitlesRaw] = useState("");
-  const [author, setAuthor] = useState("");
-  const [synopsis, setSynopsis] = useState("");
-  const [coverUrl, setCoverUrl] = useState("");
-  const [status, setStatus] = useState<"ongoing" | "completed" | "dropped">("ongoing");
-  const [isNsfw, setIsNsfw] = useState(false);
+
+  const [userId, setUserId] = useState<string | null>(null);
+  const [providers, setProviders] = useState<ProviderOption[]>([]);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // ฟิลด์ตรงตามตาราง novels
+  const [coverUrl, setCoverUrl] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [alternativeTitles, setAlternativeTitles] = useState("");
+  const [author, setAuthor] = useState("");
+  const [providerId, setProviderId] = useState("");
+  const [status, setStatus] = useState<"ongoing" | "completed" | "dropped">(
+    "ongoing"
+  );
+  const [synopsis, setSynopsis] = useState("");
+  const [isNsfw, setIsNsfw] = useState(false);
 
   useEffect(() => {
     const init = async () => {
@@ -34,191 +47,353 @@ export default function CreateNovelPage() {
         return;
       }
 
-      const { data } = await supabase
+      setUserId(user.id);
+
+      // ดึงเฉพาะค่ายแปล/นามปากกาที่เป็นของ user คนนี้เท่านั้น
+      const { data: providerData, error: providerError } = await supabase
         .from("providers")
         .select("id, name")
-        .eq("owner_id", user.id);
+        .eq("owner_id", user.id)
+        .order("created_at", { ascending: true });
 
-      if (data && data.length > 0) {
-        setProviders(data);
-        setProviderId(data[0].id);
+      if (providerError) {
+        setErrorMsg(providerError.message);
       }
+
+      const list = providerData ?? [];
+      setProviders(list);
+      if (list.length > 0) {
+        setProviderId(list[0].id);
+      }
+
+      setLoading(false);
     };
 
     init();
   }, [router]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleCoverFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !userId) return;
+
     setErrorMsg(null);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      router.push("/Login");
+    if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+      setErrorMsg("รองรับเฉพาะไฟล์รูปภาพ JPG, PNG หรือ WEBP เท่านั้น");
       return;
     }
 
-    const alternativeTitles = altTitlesRaw
+    if (file.size > MAX_COVER_SIZE_BYTES) {
+      setErrorMsg("ขนาดไฟล์รูปปกต้องไม่เกิน 5 MB");
+      return;
+    }
+
+    const localPreview = URL.createObjectURL(file);
+    setPreviewUrl(localPreview);
+    setUploadingCover(true);
+
+    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+    const filePath = `${userId}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(COVER_BUCKET)
+      .upload(filePath, file, {
+        cacheControl: "3600",
+        upsert: false,
+        contentType: file.type,
+      });
+
+    if (uploadError) {
+      setErrorMsg(`อัปโหลดรูปปกไม่สำเร็จ: ${uploadError.message}`);
+      setUploadingCover(false);
+      return;
+    }
+
+    const { data: publicUrlData } = supabase.storage
+      .from(COVER_BUCKET)
+      .getPublicUrl(filePath);
+
+    setCoverUrl(publicUrlData.publicUrl);
+    setPreviewUrl(publicUrlData.publicUrl);
+    setUploadingCover(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!userId) return;
+    if (uploadingCover) {
+      setErrorMsg("กรุณารอให้อัปโหลดรูปปกเสร็จก่อน");
+      return;
+    }
+    if (!title.trim()) {
+      setErrorMsg("กรุณากรอกชื่อเรื่องหลัก");
+      return;
+    }
+
+    // ตรวจสอบซ้ำว่า provider ที่เลือกเป็นของ userId จริง
+    const validProvider = providers.find((p) => p.id === providerId);
+    if (!validProvider) {
+      setErrorMsg("กรุณาเลือกค่ายแปล / นามปากกาของคุณให้ถูกต้อง");
+      return;
+    }
+
+    setSubmitting(true);
+
+    const altArray = alternativeTitles
       .split(",")
-      .map((s) => s.trim())
+      .map((item) => item.trim())
       .filter(Boolean);
 
-    const { data: createdNovel, error } = await supabase
+    // บังคับ approval_status = "pending" เสมอ
+    const { data: createdNovel, error: novelError } = await supabase
       .from("novels")
       .insert({
-        provider_id: providerId || null,
+        provider_id: validProvider.id,
         title: title.trim(),
-        alternative_titles: alternativeTitles,
-        author: author.trim() || null,
+        alternative_titles: altArray,
         synopsis: synopsis.trim() || null,
         cover_url: coverUrl.trim() || null,
+        author: author.trim() || null,
         status,
         approval_status: "pending",
         is_nsfw: isNsfw,
       })
-      .select("id")
+      .select("id, title")
       .single();
 
-    if (error) {
-      setErrorMsg(`สร้างนิยายไม่สำเร็จ: ${error.message}`);
+    if (novelError || !createdNovel) {
+      setErrorMsg(novelError?.message || "ไม่สามารถสร้างเรื่องนิยายได้");
       setSubmitting(false);
       return;
     }
 
-    // สร้าง ticket ส่งคำขอให้แอดมินตรวจสอบ (ตามตาราง tickets)
-    if (createdNovel?.id) {
-      await supabase.from("tickets").insert({
-        user_id: user.id,
-        type: "publish_novel",
-        target_id: createdNovel.id,
-        title: `ขออนุมัติเผยแพร่นิยาย: ${title.trim()}`,
-        details: synopsis.trim() || null,
-        status: "pending",
-      });
-      router.push(`/Novels/${createdNovel.id}`);
-    } else {
-      router.push("/Profile");
-    }
+    // สร้างคำขออนุมัติในตาราง tickets
+    await supabase.from("tickets").insert({
+      user_id: userId,
+      type: "publish_novel",
+      target_id: createdNovel.id,
+      title: `ขออนุมัติเผยแพร่นิยาย: ${createdNovel.title}`,
+      details: `ค่ายแปล/นามปากกา: ${validProvider.name}`,
+      status: "pending",
+    });
+
+    router.push("/Profile");
   };
 
+  const activeImageSrc = previewUrl || (coverUrl.trim() ? coverUrl.trim() : null);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#1c2128] text-gray-200 flex items-center justify-center">
+        กำลังโหลดข้อมูล...
+      </div>
+    );
+  }
+
   return (
-    <main className="mx-auto max-w-2xl px-4 py-10">
-      <h1 className="mb-6 text-2xl font-bold">สร้างเรื่องนิยายใหม่</h1>
-
-      <form onSubmit={handleCreate} className="space-y-4 rounded-xl border p-6">
-        <div>
-          <label className="mb-1 block text-sm font-medium">ชื่อเรื่องหลัก *</label>
-          <input
-            type="text"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2"
-          />
+    <main className="min-h-screen bg-[#1c2128] py-10 px-4">
+      <div className="mx-auto max-w-2xl rounded-2xl bg-[#d3d5d8] text-gray-900 shadow-xl p-6 sm:p-10">
+        <div className="flex items-center justify-between mb-6">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
+            สร้างเรื่องนิยายใหม่
+          </h1>
+          <span className="rounded-md border border-blue-500 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+            เรื่องใหม่
+          </span>
         </div>
 
-        <div>
-          <label className="mb-1 block text-sm font-medium">
-            ชื่อเรื่องรอง (คั่นด้วยจุลภาค ,)
-          </label>
-          <input
-            type="text"
-            value={altTitlesRaw}
-            onChange={(e) => setAltTitlesRaw(e.target.value)}
-            placeholder="English Title, Japanese Title"
-            className="w-full rounded-lg border px-3 py-2"
-          />
-        </div>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* ส่วนอัปโหลดและพรีวิวหน้าปกแนวตั้งตาม mockup */}
+          <div className="flex flex-col items-center">
+            <p className="mb-2 text-sm font-bold text-blue-700">
+              Upload ภาพหน้าปกนิยาย
+            </p>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="relative h-64 w-48 overflow-hidden rounded-lg bg-white shadow-inner border border-gray-300 flex items-center justify-center">
+              {activeImageSrc ? (
+                <img
+                  src={activeImageSrc}
+                  alt="ตัวอย่างหน้าปกนิยาย"
+                  className="h-full w-full object-cover"
+                  onError={() => {
+                    if (!previewUrl?.startsWith("blob:")) {
+                      setCoverUrl("");
+                    }
+                  }}
+                />
+              ) : (
+                <span className="px-4 text-center text-xs text-gray-400">
+                  ยังไม่มีภาพหน้าปก
+                  <br />
+                  (JPG, PNG, WEBP)
+                </span>
+              )}
+
+              <label className="absolute bottom-2.5 right-2.5 cursor-pointer rounded-md bg-[#75787b] hover:bg-[#5e6163] px-3 py-1.5 text-xs font-semibold text-white shadow transition">
+                {uploadingCover ? "กำลังอัปโหลด..." : "เลือกไฟล์"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleCoverFileChange}
+                  disabled={uploadingCover}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {/* ช่องวางลิงก์สำรองเผื่อใส่ URL โดยตรง */}
+            <div className="mt-3 w-full max-w-md">
+              <input
+                type="url"
+                value={coverUrl}
+                onChange={(e) => {
+                  setCoverUrl(e.target.value);
+                  setPreviewUrl(null);
+                }}
+                placeholder="หรือวางลิงก์รูปปก (https://...)"
+                className="w-full rounded-lg bg-white px-3.5 py-2 text-xs text-gray-800 border border-gray-300 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* ชื่อเรื่องหลัก */}
           <div>
-            <label className="mb-1 block text-sm font-medium">ผู้แต่งต้นฉบับ</label>
+            <label className="block text-sm font-bold mb-1">
+              ชื่อเรื่องหลัก <span className="text-red-600">*</span>
+            </label>
             <input
               type="text"
-              value={author}
-              onChange={(e) => setAuthor(e.target.value)}
-              className="w-full rounded-lg border px-3 py-2"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="กรอกชื่อเรื่องหลัก"
+              className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
             />
           </div>
 
+          {/* ชื่อเรื่องรอง */}
           <div>
-            <label className="mb-1 block text-sm font-medium">ค่ายแปล / นามปากกา</label>
-            <select
-              value={providerId}
-              onChange={(e) => setProviderId(e.target.value)}
-              className="w-full rounded-lg border px-3 py-2"
-            >
-              <option value="">ไม่ระบุค่ายแปล</option>
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <label className="block text-sm font-bold mb-1">
+              ชื่อเรื่องรอง (คั่นด้วยจุลภาค ,)
+            </label>
+            <input
+              type="text"
+              value={alternativeTitles}
+              onChange={(e) => setAlternativeTitles(e.target.value)}
+              placeholder="เช่น English Title, ชื่อญี่ปุ่น"
+              className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
+            />
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* ผู้แต่งต้นฉบับ & ค่ายแปล/นามปากกา */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-sm font-bold mb-1">
+                ผู้แต่งต้นฉบับ
+              </label>
+              <input
+                type="text"
+                value={author}
+                onChange={(e) => setAuthor(e.target.value)}
+                placeholder="ชื่อผู้แต่งต้นฉบับ"
+                className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-bold mb-1">
+                ค่ายแปล / นามปากกา
+              </label>
+              <select
+                value={providerId}
+                onChange={(e) => setProviderId(e.target.value)}
+                className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
+              >
+                {providers.length === 0 ? (
+                  <option value="">ไม่พบค่ายแปลของบัญชีนี้</option>
+                ) : (
+                  providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
+
+          {/* สถานะเรื่อง */}
           <div>
-            <label className="mb-1 block text-sm font-medium">สถานะเรื่อง</label>
+            <label className="block text-sm font-bold mb-1">สถานะเรื่อง</label>
             <select
               value={status}
               onChange={(e) =>
                 setStatus(e.target.value as "ongoing" | "completed" | "dropped")
               }
-              className="w-full rounded-lg border px-3 py-2"
+              className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
             >
               <option value="ongoing">กำลังดำเนินการ (ongoing)</option>
               <option value="completed">จบแล้ว (completed)</option>
-              <option value="dropped">ดอง / หยุดแปล (dropped)</option>
+              <option value="dropped">ดรอป / หยุดแปล (dropped)</option>
             </select>
           </div>
 
+          {/* เรื่องย่อ */}
           <div>
-            <label className="mb-1 block text-sm font-medium">ลิงก์รูปปก</label>
-            <input
-              type="url"
-              value={coverUrl}
-              onChange={(e) => setCoverUrl(e.target.value)}
-              placeholder="https://..."
-              className="w-full rounded-lg border px-3 py-2"
+            <label className="block text-sm font-bold mb-1">เรื่องย่อ</label>
+            <textarea
+              rows={5}
+              value={synopsis}
+              onChange={(e) => setSynopsis(e.target.value)}
+              placeholder="เขียนเรื่องย่อหรือคำโปรยของนิยาย..."
+              className="w-full rounded-lg bg-white p-3.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
             />
           </div>
-        </div>
 
-        <div>
-          <label className="mb-1 block text-sm font-medium">เรื่องย่อ</label>
-          <textarea
-            rows={4}
-            value={synopsis}
-            onChange={(e) => setSynopsis(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2"
-          />
-        </div>
+          {/* เนื้อหาสำหรับผู้ใหญ่ (18+) */}
+          <label className="flex items-center gap-2 text-sm font-medium text-gray-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isNsfw}
+              onChange={(e) => setIsNsfw(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-400 text-blue-600 focus:ring-blue-500"
+            />
+            เนื้อหาสำหรับผู้ใหญ่ (18+ / NSFW)
+          </label>
 
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={isNsfw}
-            onChange={(e) => setIsNsfw(e.target.checked)}
-          />
-          เนื้อหาสำหรับผู้ใหญ่ (18+ / NSFW)
-        </label>
+          {errorMsg && (
+            <p className="rounded-lg bg-red-100 px-3 py-2 text-xs font-medium text-red-700">
+              {errorMsg}
+            </p>
+          )}
 
-        {errorMsg && <p className="text-sm text-red-600">{errorMsg}</p>}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-black px-5 py-2.5 text-white disabled:opacity-50"
-        >
-          {submitting ? "กำลังบันทึก..." : "สร้างนิยายและส่งคำขออนุมัติ"}
-        </button>
-      </form>
+          {/* ปุ่มยืนยันสีน้ำเงินตาม mockup */}
+          <div className="pt-2 flex justify-center">
+            <button
+              type="submit"
+              disabled={submitting || uploadingCover || providers.length === 0}
+              className="w-full sm:w-64 rounded-lg bg-[#0070e0] hover:bg-[#005bb5] disabled:bg-gray-400 px-6 py-3 text-base font-bold text-white shadow transition"
+            >
+              {submitting ? "กำลังบันทึก..." : "ยืนยันส่งคำขออนุมัติ"}
+            </button>
+          </div>
+        </form>
+      </div>
     </main>
   );
 }
