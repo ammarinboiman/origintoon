@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { ADMIN_PASS_COOKIE_NAME } from "../verify/route";
+import { ADMIN_PASS_COOKIE_NAME } from "@/lib/adminToken";
 
 export async function POST() {
   const response = NextResponse.json({ ok: true });

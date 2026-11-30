@@ -1,7 +1,10 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-
-export const ADMIN_PASS_COOKIE_NAME = "admin_pass_verified";
+import {
+  ADMIN_PASS_COOKIE_NAME,
+  ADMIN_PASS_MAX_AGE_SECONDS,
+  createAdminPassToken,
+} from "@/lib/adminToken";
 
 function safeEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
@@ -31,13 +34,17 @@ export async function POST(request: Request) {
     }
 
     const response = NextResponse.json({ ok: true });
-    response.cookies.set(ADMIN_PASS_COOKIE_NAME, "true", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 2,
-    });
+    response.cookies.set(
+      ADMIN_PASS_COOKIE_NAME,
+      await createAdminPassToken(expectedCode),
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: ADMIN_PASS_MAX_AGE_SECONDS,
+      }
+    );
 
     return response;
   } catch {

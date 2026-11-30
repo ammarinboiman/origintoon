@@ -2,66 +2,103 @@
 
 import React, { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import NovelCard from "@/components/NovelCard";
+import NewNovelsCarousel from "@/components/NewNovelsCarousel";
 import SearchModal from "@/components/SearchModal";
-import { getPublishedNovels, getFeaturedNovels } from "@/lib/novels";
+import {
+  countPublishedNovels,
+  getNewestNovels,
+  getPublishedNovels,
+} from "@/lib/novels";
 import { toDisplayNovel, STATUS_LABEL } from "@/types/novel";
 import type { Novel } from "@/types/novel";
 
 const ITEMS_PER_PAGE = 8;
-const SLIDE_INTERVAL_MS = 5000;
+const NEW_NOVELS_LIMIT = 8;
+const SEARCH_POOL_LIMIT = 200;
 
 type TabStatus = "ongoing" | "completed";
 
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState<TabStatus>("ongoing");
-  const [activeSlide, setActiveSlide] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  const [featured, setFeatured] = useState<Novel[]>([]);
+  const [newNovels, setNewNovels] = useState<Novel[]>([]);
+  const [newLoading, setNewLoading] = useState(true);
+
   const [novels, setNovels] = useState<Novel[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  // โหลดข้อมูลจาก Supabase
+  // นิยายทั้งหมดที่อนุมัติแล้ว สำหรับช่องค้นหา (โหลดเมื่อเปิดค้นหาครั้งแรก)
+  const [searchNovels, setSearchNovels] = useState<Novel[]>([]);
+  const [searchLoaded, setSearchLoaded] = useState(false);
+
+  // นิยายลงใหม่ (ล่าสุดตาม created_at) — โหลดครั้งเดียว
   useEffect(() => {
-    async function load() {
-      try {
-        const [featuredData, novelsData, count] = await Promise.all([
-          getFeaturedNovels(),
-          getPublishedNovels({
-            status: activeTab,
-            limit: ITEMS_PER_PAGE,
-            offset: (currentPage - 1) * ITEMS_PER_PAGE,
-          }),
-          // ต้อง import countPublishedNovels เพิ่ม
-          Promise.resolve(0), // TODO: ใส่ count จริง
-        ]);
+    let cancelled = false;
+    getNewestNovels(NEW_NOVELS_LIMIT)
+      .then((data) => {
+        if (!cancelled) setNewNovels(data);
+      })
+      .catch((err) => {
+        console.error("Failed to load new novels:", err);
+        if (!cancelled) setErrorMessage("ไม่สามารถโหลดนิยายจากฐานข้อมูลได้");
+      })
+      .finally(() => {
+        if (!cancelled) setNewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-        setFeatured(featuredData);
+  // รายการนิยายตามแท็บ + หน้า
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+
+    Promise.all([
+      getPublishedNovels({
+        status: activeTab,
+        limit: ITEMS_PER_PAGE,
+        offset: (currentPage - 1) * ITEMS_PER_PAGE,
+      }),
+      countPublishedNovels(activeTab),
+    ])
+      .then(([novelsData, count]) => {
+        if (cancelled) return;
         setNovels(novelsData);
         setTotalCount(count);
-      } catch (err) {
+      })
+      .catch((err) => {
         console.error("Failed to load novels:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
+        if (!cancelled) setErrorMessage("ไม่สามารถโหลดนิยายจากฐานข้อมูลได้");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab, currentPage]);
 
-  // Auto-slide banner
-  useEffect(() => {
-    if (featured.length <= 1) return;
-    const timer = setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % featured.length);
-    }, SLIDE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [featured.length]);
+  const handleOpenSearch = () => {
+    setIsSearchOpen(true);
+    if (searchLoaded) return;
+    setSearchLoaded(true);
+    getPublishedNovels({ limit: SEARCH_POOL_LIMIT })
+      .then(setSearchNovels)
+      .catch((err) => {
+        console.error("Failed to load novels for search:", err);
+        setSearchLoaded(false);
+      });
+  };
 
   const totalPages = Math.max(1, Math.ceil(totalCount / ITEMS_PER_PAGE));
 
@@ -72,60 +109,26 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-[#1e2227] text-white flex flex-col font-sans">
-      <Navbar onSearchClick={() => setIsSearchOpen(true)} />
+      <Navbar onSearchClick={handleOpenSearch} />
 
       {isSearchOpen && (
         <SearchModal
-          novels={novels}
+          novels={searchNovels.length > 0 ? searchNovels : novels}
           onClose={() => setIsSearchOpen(false)}
         />
       )}
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-16">
-        {/* Hero Banner */}
-        <section className="relative mb-8">
-          {featured.length > 0 ? (
-            <div className="relative w-full h-[220px] sm:h-[300px] lg:h-[380px] overflow-hidden rounded-xl">
-              <Image
-                src={featured[activeSlide].cover_url ?? "/placeholder.jpg"}
-                alt={featured[activeSlide].title}
-                fill
-                priority
-                className="object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/30 to-transparent" />
-              <div className="absolute inset-0 flex flex-col justify-center px-8 sm:px-16 lg:px-24">
-                <p className="text-xs sm:text-sm text-orange-400 font-semibold tracking-widest mb-3">
-                  ORIGINTOON • NEW NOVEL
-                </p>
-                <h2 className="text-xl sm:text-3xl lg:text-5xl font-extrabold text-white max-w-2xl leading-tight">
-                  {featured[activeSlide].title}
-                </h2>
-                <p className="text-sm sm:text-base text-gray-200 mt-3">
-                  โดย {featured[activeSlide].provider?.name ?? "ไม่ทราบผู้เขียน"}
-                </p>
-              </div>
+      {/* นิยายลงใหม่: แถบสไลด์ปกนิยายยาวเต็มจอ (แทน Banner เดิม) */}
+      <section className="w-full pt-6 mb-8 overflow-hidden">
+        <NewNovelsCarousel novels={newNovels} loading={newLoading} />
+      </section>
 
-              {/* Prev/Next buttons - เหมือนเดิม */}
-              <button
-                onClick={() => setActiveSlide((prev) => (prev - 1 + featured.length) % featured.length)}
-                className="absolute left-4 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70 text-white rounded-full p-3"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                onClick={() => setActiveSlide((prev) => (prev + 1) % featured.length)}
-                className="absolute right-4 top-1/2 -translate-y-1/2 bg-black/40 hover:bg-black/70 text-white rounded-full p-3"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
-          ) : (
-            <div className="w-full h-[220px] bg-[#dcdcdc] flex items-center justify-center rounded-xl">
-              <p className="text-gray-600">ยังไม่มีนิยายสำหรับแสดง Banner</p>
-            </div>
-          )}
-        </section>
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pb-16">
+        {errorMessage && (
+          <p className="max-w-[740px] mx-auto mb-4 text-xs text-red-300 bg-red-950/60 border border-red-700 rounded px-3 py-2">
+            {errorMessage}
+          </p>
+        )}
 
         {/* Category Filter Bar */}
         <section className="max-w-[740px] mx-auto mb-6">
@@ -138,26 +141,19 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => handleTabChange("ongoing")}
-                className={`px-4 py-1 text-xs font-medium rounded-md transition ${
-                  activeTab === "ongoing"
-                    ? "bg-[#0d6efd] text-white"
-                    : "bg-transparent text-gray-300 border border-gray-500"
-                }`}
-              >
-                {STATUS_LABEL.ongoing}
-              </button>
-              <button
-                onClick={() => handleTabChange("completed")}
-                className={`px-4 py-1 text-xs font-medium rounded-md transition ${
-                  activeTab === "completed"
-                    ? "bg-[#0d6efd] text-white"
-                    : "bg-transparent text-gray-300 border border-gray-500"
-                }`}
-              >
-                {STATUS_LABEL.completed}
-              </button>
+              {(["ongoing", "completed"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => handleTabChange(tab)}
+                  className={`px-4 py-1 text-xs font-medium rounded-md transition ${
+                    activeTab === tab
+                      ? "bg-[#0d6efd] text-white"
+                      : "bg-transparent text-gray-300 border border-gray-500"
+                  }`}
+                >
+                  {STATUS_LABEL[tab]}
+                </button>
+              ))}
             </div>
           </div>
         </section>
@@ -167,6 +163,7 @@ export default function HomePage() {
           <button
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
+            aria-label="หน้าก่อนหน้า"
             className="hidden sm:flex disabled:opacity-25"
           >
             <ChevronLeft className="w-7 h-7 text-white" />
@@ -176,8 +173,12 @@ export default function HomePage() {
             {loading ? (
               <p className="col-span-full text-center text-gray-400 py-10">กำลังโหลด...</p>
             ) : novels.length > 0 ? (
-              novels.map((novel) => (
-                <NovelCard key={novel.id} novel={toDisplayNovel(novel)} />
+              novels.map((novel, index) => (
+                <NovelCard
+                  key={novel.id}
+                  novel={toDisplayNovel(novel)}
+                  eager={index < 4}
+                />
               ))
             ) : (
               <p className="col-span-full text-center text-gray-400 py-10">
@@ -189,6 +190,7 @@ export default function HomePage() {
           <button
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
+            aria-label="หน้าถัดไป"
             className="hidden sm:flex disabled:opacity-25"
           >
             <ChevronRight className="w-7 h-7 text-white" />

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { Search, UserRound, X } from "lucide-react";
 import NovelCard from "@/components/NovelCard";
 import { supabase } from "@/lib/supabase";
@@ -230,12 +231,14 @@ export default function SearchModal({
                           onClick={onClose}
                           className="flex items-center gap-3 p-2.5 rounded-lg bg-[#0f172a]/60 hover:bg-[#0f172a] border border-gray-700/60 transition"
                         >
-                          <div className="w-10 h-10 rounded-full bg-[#334155] flex items-center justify-center shrink-0 overflow-hidden">
+                          <div className="relative w-10 h-10 rounded-full bg-[#334155] flex items-center justify-center shrink-0 overflow-hidden">
                             {user.avatar_url ? (
-                              <img
+                              <Image
                                 src={user.avatar_url}
                                 alt={titleName}
-                                className="w-full h-full object-cover"
+                                fill
+                                sizes="40px"
+                                className="object-cover"
                               />
                             ) : (
                               <UserRound className="w-5 h-5 text-gray-200" />
@@ -261,13 +264,11 @@ export default function SearchModal({
                   </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-2 gap-y-4">
                     {filteredNovels.map((novel) => (
-                      <Link
+                      <NovelCard
                         key={novel.id}
-                        href={`/Novels/${novel.id}`}
+                        novel={toDisplayNovel(novel)}
                         onClick={onClose}
-                      >
-                        <NovelCard novel={toDisplayNovel(novel)} />
-                      </Link>
+                      />
                     ))}
                   </div>
                 </div>

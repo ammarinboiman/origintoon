@@ -1,9 +1,25 @@
 import { supabase } from "./supabase";
 import type { Novel } from "@/types/novel";
 
-// ดึงนิยายที่อนุมัติแล้ว + เรียงตาม updated_at (ล่าสุดขึ้นก่อน)
+type StatusFilter = "ongoing" | "completed";
+
+// ดึงชื่อค่ายแปล (providers) + จำนวนตอน (chapters) มาพร้อมกันในคำสั่งเดียว
+const NOVEL_SELECT = `*, provider:providers(name), chapters(count)`;
+
+type NovelRow = Omit<Novel, "chapter_count"> & {
+  chapters?: { count: number }[];
+};
+
+function normalize(rows: unknown): Novel[] {
+  return ((rows ?? []) as NovelRow[]).map(({ chapters, ...novel }) => ({
+    ...novel,
+    chapter_count: chapters?.[0]?.count ?? 0,
+  }));
+}
+
+// นิยายที่อนุมัติแล้ว เรียงตาม updated_at (อัปเดตล่าสุดขึ้นก่อน) ตามสเปก DB
 export async function getPublishedNovels(options?: {
-  status?: "ongoing" | "completed";
+  status?: StatusFilter;
   limit?: number;
   offset?: number;
 }) {
@@ -11,51 +27,54 @@ export async function getPublishedNovels(options?: {
 
   let query = supabase
     .from("novels")
-    .select(`
-      *,
-      provider:providers(name)
-    `)
+    .select(NOVEL_SELECT)
     .eq("approval_status", "approved")
     .order("updated_at", { ascending: false })
     .range(offset, offset + limit - 1);
 
-  if (status) {
-    query = query.eq("status", status);
-  }
+  if (status) query = query.eq("status", status);
 
   const { data, error } = await query;
   if (error) throw error;
-  return data as Novel[];
+  return normalize(data);
 }
 
-// ดึงนิยายล่าสุด 5 เรื่องสำหรับ Banner
-export async function getFeaturedNovels() {
+// นิยายลงใหม่ = เรื่องที่ถูกสร้างล่าสุด (created_at) และผ่านการอนุมัติแล้ว
+export async function getNewestNovels(limit = 6) {
   const { data, error } = await supabase
     .from("novels")
-    .select(`
-      *,
-      provider:providers(name)
-    `)
+    .select(NOVEL_SELECT)
     .eq("approval_status", "approved")
-    .order("updated_at", { ascending: false })
-    .limit(5);
+    .order("created_at", { ascending: false })
+    .limit(limit);
 
   if (error) throw error;
-  return data as Novel[];
+  return normalize(data);
 }
 
 // นับจำนวนนิยายทั้งหมด (สำหรับ pagination)
-export async function countPublishedNovels(status?: "ongoing" | "completed") {
+export async function countPublishedNovels(status?: StatusFilter) {
   let query = supabase
     .from("novels")
-    .select("*", { count: "exact", head: true })
+    .select("id", { count: "exact", head: true })
     .eq("approval_status", "approved");
 
-  if (status) {
-    query = query.eq("status", status);
-  }
+  if (status) query = query.eq("status", status);
 
   const { count, error } = await query;
   if (error) throw error;
   return count ?? 0;
+}
+
+// ชุดข้อมูลสำหรับ SearchModal (ค้นหาทุกเรื่องที่อนุมัติแล้ว ไม่ใช่แค่หน้าปัจจุบัน)
+export async function getSearchableNovels(limit = 500) {
+  const { data, error } = await supabase
+    .from("novels")
+    .select(NOVEL_SELECT)
+    .eq("approval_status", "approved")
+    .order("updated_at", { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return normalize(data);
 }

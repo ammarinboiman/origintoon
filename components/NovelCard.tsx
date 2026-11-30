@@ -14,11 +14,22 @@ interface DisplayNovel {
 
 interface NovelCardProps {
   novel: DisplayNovel;
+  onClick?: () => void;
+  /** โหลดรูปทันที (ใช้กับการ์ดที่อยู่ด้านบนของหน้า) */
+  eager?: boolean;
 }
 
-export default function NovelCard({ novel }: NovelCardProps) {
+export default function NovelCard({
+  novel,
+  onClick,
+  eager = false,
+}: NovelCardProps) {
   return (
-    <Link href={`/Novels/${novel.id}`} className="group cursor-pointer flex flex-col">
+    <Link
+      href={`/Novels/${novel.id}`}
+      onClick={onClick}
+      className="group cursor-pointer flex flex-col"
+    >
       <div className="relative w-full aspect-[3/4] bg-[#dcdcdc] rounded-xl overflow-hidden mb-2 group-hover:ring-2 group-hover:ring-orange-500/80 transition">
         {novel.cover_url ? (
           <Image
@@ -26,6 +37,7 @@ export default function NovelCard({ novel }: NovelCardProps) {
             alt={novel.title}
             fill
             sizes="(max-width: 640px) 50vw, 25vw"
+            loading={eager ? "eager" : undefined}
             className="object-cover"
           />
         ) : (

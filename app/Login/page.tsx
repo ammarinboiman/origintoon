@@ -22,6 +22,13 @@ function translateAuthError(message: string): string {
   return message;
 }
 
+// อนุญาตเฉพาะ path ภายในเว็บ (กัน open redirect)
+function getSafeNext(): string | null {
+  if (typeof window === "undefined") return null;
+  const next = new URLSearchParams(window.location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -39,6 +46,15 @@ export default function LoginPage() {
   useEffect(() => {
     let cancelled = false;
 
+    // ถูก proxy.ts ส่งมาจาก /Admin (ยังไม่มี cookie รหัสแอดมิน)
+    // เปิด modal ใส่รหัสทันที และไม่เด้งไป /Profile แม้ล็อกอินอยู่แล้ว
+    const isAdminFlow =
+      new URLSearchParams(window.location.search).get("admin_required") === "1";
+    if (isAdminFlow) {
+      setIsAdminModalOpen(true);
+      return;
+    }
+
     const checkExistingSession = async () => {
       const {
         data: { user },
@@ -49,7 +65,7 @@ export default function LoginPage() {
 
       try {
         await ensureMyProfile();
-        if (!cancelled) router.replace("/Profile");
+        if (!cancelled) router.replace(getSafeNext() ?? "/Profile");
       } catch (profileError) {
         console.error("Profile check failed:", profileError);
       }
@@ -75,7 +91,7 @@ export default function LoginPage() {
       if (signInError) throw signInError;
 
       await ensureMyProfile();
-      router.replace("/");
+      router.replace(getSafeNext() ?? "/");
       router.refresh();
     } catch (err: unknown) {
       const message =

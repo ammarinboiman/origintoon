@@ -76,6 +76,13 @@ interface CommentRow {
   } | null;
 }
 
+interface AdminDashboardData {
+  novels: NovelRow[];
+  tickets: TicketRow[];
+  comments: CommentRow[];
+  users: ProfileRow[];
+}
+
 type ActionModalState =
   | {
       mode: "reject_novel";
@@ -93,7 +100,6 @@ type ActionModalState =
 
 export default function AdminDashboardPage() {
   const router = useRouter();
-  const [adminId, setAdminId] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
 
   const [activeTab, setActiveTab] = useState<
@@ -119,83 +125,44 @@ export default function AdminDashboardPage() {
   const [actionModal, setActionModal] = useState<ActionModalState>(null);
   const [reasonNote, setReasonNote] = useState("");
 
-  // 1. ตรวจสอบสิทธิ์แอดมิน (Login + profiles.role === 'admin')
-  useEffect(() => {
-    let cancelled = false;
+  const requestAdminApi = useCallback(
+    async <T,>(body?: Record<string, unknown>): Promise<T> => {
+      const response = await fetch("/api/admin/data", {
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store",
+      });
 
-    const verifyAdminAccess = async () => {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError || !user) {
-        if (!cancelled) router.replace("/Login");
-        return;
+      let result: { message?: string } | null = null;
+      try {
+        result = await response.json();
+      } catch {
+        result = null;
       }
 
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("id, role")
-        .eq("id", user.id)
-        .single();
-
-      if (profileError || !profile || profile.role !== "admin") {
-        if (!cancelled) router.replace("/");
-        return;
+      if (response.status === 401) {
+        router.replace("/Login?admin_required=1");
+        throw new Error("รหัสผ่านผู้ดูแลระบบหมดอายุ กรุณายืนยันอีกครั้ง");
+      }
+      if (!response.ok) {
+        throw new Error(result?.message || "ไม่สามารถดำเนินการได้");
       }
 
-      if (!cancelled) {
-        setAdminId(user.id);
-        setAuthChecking(false);
-      }
-    };
-
-    verifyAdminAccess();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
+      return result as T;
+    },
+    [router]
+  );
 
   // 2. โหลดข้อมูลทั้งหมดสำหรับหลังบ้าน
   const fetchAllAdminData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [novelsRes, ticketsRes, commentsRes, usersRes] = await Promise.all([
-        supabase
-          .from("novels")
-          .select(
-            "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, providers(name, owner_id)"
-          )
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("tickets")
-          .select(
-            "id, user_id, type, target_id, title, details, status, admin_note, created_at, profiles!tickets_user_id_fkey(display_name)"
-          )
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("comments")
-          .select(
-            "id, user_id, novel_id, content, created_at, profiles(display_name), novels(title)"
-          )
-          .order("created_at", { ascending: false })
-          .limit(50),
-        supabase
-          .from("profiles")
-          .select("id, display_name, avatar_url, role, created_at")
-          .order("created_at", { ascending: false }),
-      ]);
-
-      if (novelsRes.error) throw novelsRes.error;
-      if (ticketsRes.error) throw ticketsRes.error;
-      if (commentsRes.error) throw commentsRes.error;
-      if (usersRes.error) throw usersRes.error;
-
-      setNovels((novelsRes.data as unknown as NovelRow[]) || []);
-      setTickets((ticketsRes.data as unknown as TicketRow[]) || []);
-      setComments((commentsRes.data as unknown as CommentRow[]) || []);
-      setUsers((usersRes.data as ProfileRow[]) || []);
+      const data = await requestAdminApi<AdminDashboardData>();
+      setNovels(data.novels);
+      setTickets(data.tickets);
+      setComments(data.comments);
+      setUsers(data.users);
     } catch (err) {
       setFeedback({
         type: "error",
@@ -206,94 +173,28 @@ export default function AdminDashboardPage() {
       });
     } finally {
       setLoadingData(false);
+      setAuthChecking(false);
     }
-  }, []);
+  }, [requestAdminApi]);
 
   useEffect(() => {
-    if (authChecking || !adminId) return;
-
     const loadTimer = window.setTimeout(() => {
       void fetchAllAdminData();
     }, 0);
 
     return () => window.clearTimeout(loadTimer);
-  }, [authChecking, adminId, fetchAllAdminData]);
-
-  // Helper: ส่งข้อความแจ้งเตือนทางเดียวจากแอดมินผ่านตาราง tickets
-  const sendOneWayAdminNotice = async (params: {
-    recipientUserId: string;
-    targetId?: string | null;
-    title: string;
-    adminNote: string;
-    status?: ApprovalStatus;
-  }) => {
-    if (!adminId) return;
-
-    // ถ้ามี ticket ที่ค้างอยู่ของ target นี้ให้อัปเดตกลับไปพร้อม admin_note
-    if (params.targetId) {
-      const { data: existingTickets } = await supabase
-        .from("tickets")
-        .select("id")
-        .eq("target_id", params.targetId)
-        .eq("status", "pending");
-
-      if (existingTickets && existingTickets.length > 0) {
-        const ids = existingTickets.map((t) => t.id);
-        await supabase
-          .from("tickets")
-          .update({
-            status: params.status || "rejected",
-            admin_note: params.adminNote,
-            reviewed_by: adminId,
-            updated_at: new Date().toISOString(),
-          })
-          .in("id", ids);
-        return;
-      }
-    }
-
-    // ถ้าไม่มี ticket ค้างอยู่ ให้สร้างรายการแจ้งเตือนจากแอดมินส่งตรงถึงผู้ใช้
-    const { error: insertError } = await supabase.from("tickets").insert({
-      user_id: params.recipientUserId,
-      type: "admin_notice",
-      target_id: params.targetId ?? null,
-      title: params.title,
-      details: "ข้อความแจ้งเตือนทางเดียวจากผู้ดูแลระบบ",
-      status: params.status || "rejected",
-      admin_note: params.adminNote,
-      reviewed_by: adminId,
-    });
-
-    if (insertError) throw insertError;
-  };
+  }, [fetchAllAdminData]);
 
   // อนุมัตินิยาย
   const handleApproveNovel = async (novel: NovelRow) => {
-    if (!adminId) return;
     setFeedback(null);
     setBusyId(novel.id);
 
     try {
-      const { error: updateError } = await supabase
-        .from("novels")
-        .update({
-          approval_status: "approved",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", novel.id);
-
-      if (updateError) throw updateError;
-
-      const ownerId = novel.providers?.owner_id;
-      if (ownerId) {
-        await sendOneWayAdminNotice({
-          recipientUserId: ownerId,
-          targetId: novel.id,
-          title: `อนุมัติเรื่อง: ${novel.title}`,
-          adminNote: "ผลงานของคุณผ่านการตรวจสอบและเผยแพร่บน OriginTOON เรียบร้อยแล้ว",
-          status: "approved",
-        });
-      }
+      await requestAdminApi({
+        action: "approve_novel",
+        novelId: novel.id,
+      });
 
       setFeedback({
         type: "success",
@@ -315,7 +216,7 @@ export default function AdminDashboardPage() {
     e: React.FormEvent<HTMLFormElement>
   ) => {
     e.preventDefault();
-    if (!actionModal || !adminId) return;
+    if (!actionModal) return;
 
     const trimmedNote = reasonNote.trim();
     if (!trimmedNote) {
@@ -327,146 +228,71 @@ export default function AdminDashboardPage() {
     }
 
     setFeedback(null);
+    const targetId =
+      actionModal.mode === "reject_novel" ||
+      actionModal.mode === "delete_novel"
+        ? actionModal.novel.id
+        : actionModal.comment.id;
+    setBusyId(targetId);
 
-    if (actionModal.mode === "reject_novel") {
-      const { novel } = actionModal;
-      setBusyId(novel.id);
-      try {
-        const { error: updateError } = await supabase
-          .from("novels")
-          .update({
-            approval_status: "rejected",
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", novel.id);
-
-        if (updateError) throw updateError;
-
-        const ownerId = novel.providers?.owner_id;
-        if (ownerId) {
-          await sendOneWayAdminNotice({
-            recipientUserId: ownerId,
-            targetId: novel.id,
-            title: `ไม่อนุมัติเรื่อง: ${novel.title}`,
-            adminNote: `เหตุผลที่ไม่ผ่านการอนุมัติ: ${trimmedNote}`,
-            status: "rejected",
-          });
-        }
-
+    try {
+      if (actionModal.mode === "reject_novel") {
+        await requestAdminApi({
+          action: "reject_novel",
+          novelId: actionModal.novel.id,
+          note: trimmedNote,
+        });
         setFeedback({
           type: "success",
-          text: `ปฏิเสธเรื่อง "${novel.title}" และส่งเหตุผลให้นักเขียนแล้ว`,
+          text: `ปฏิเสธเรื่อง "${actionModal.novel.title}" และส่งเหตุผลให้นักเขียนแล้ว`,
         });
-        setActionModal(null);
-        setReasonNote("");
-        await fetchAllAdminData();
-      } catch (err) {
-        setFeedback({
-          type: "error",
-          text: err instanceof Error ? err.message : "ดำเนินการไม่สำเร็จ",
+      } else if (actionModal.mode === "delete_novel") {
+        await requestAdminApi({
+          action: "delete_novel",
+          novelId: actionModal.novel.id,
+          note: trimmedNote,
         });
-      } finally {
-        setBusyId(null);
-      }
-    }
-
-    if (actionModal.mode === "delete_novel") {
-      const { novel } = actionModal;
-      setBusyId(novel.id);
-      try {
-        const ownerId = novel.providers?.owner_id;
-
-        const { error: deleteError } = await supabase
-          .from("novels")
-          .delete()
-          .eq("id", novel.id);
-
-        if (deleteError) throw deleteError;
-
-        if (ownerId) {
-          await sendOneWayAdminNotice({
-            recipientUserId: ownerId,
-            targetId: null,
-            title: `แจ้งลบนิยายเรื่อง: ${novel.title}`,
-            adminNote: `ผลงานของคุณถูกลบออกจากระบบ เนื่องจาก: ${trimmedNote}`,
-            status: "rejected",
-          });
-        }
-
         setFeedback({
           type: "success",
-          text: `ลบเรื่อง "${novel.title}" และส่งข้อความแจ้งเตือนเจ้าของผลงานแล้ว`,
+          text: `ลบเรื่อง "${actionModal.novel.title}" และส่งข้อความแจ้งเตือนเจ้าของผลงานแล้ว`,
         });
-        setActionModal(null);
-        setReasonNote("");
-        await fetchAllAdminData();
-      } catch (err) {
-        setFeedback({
-          type: "error",
-          text: err instanceof Error ? err.message : "ลบนิยายไม่สำเร็จ",
+      } else {
+        await requestAdminApi({
+          action: "delete_comment",
+          commentId: actionModal.comment.id,
+          note: trimmedNote,
         });
-      } finally {
-        setBusyId(null);
-      }
-    }
-
-    if (actionModal.mode === "delete_comment") {
-      const { comment } = actionModal;
-      setBusyId(comment.id);
-      try {
-        const { error: deleteError } = await supabase
-          .from("comments")
-          .delete()
-          .eq("id", comment.id);
-
-        if (deleteError) throw deleteError;
-
-        await sendOneWayAdminNotice({
-          recipientUserId: comment.user_id,
-          targetId: comment.novel_id,
-          title: `แจ้งลบความคิดเห็นในเรื่อง: ${comment.novels?.title || "นิยาย"}`,
-          adminNote: `ความคิดเห็นของคุณ ("${comment.content.slice(0, 60)}...") ถูกลบเนื่องจาก: ${trimmedNote}`,
-          status: "rejected",
-        });
-
         setFeedback({
           type: "success",
           text: "ลบความคิดเห็นที่ไม่เหมาะสมและส่งแจ้งเตือนผู้ใช้แล้ว",
         });
-        setActionModal(null);
-        setReasonNote("");
-        await fetchAllAdminData();
-      } catch (err) {
-        setFeedback({
-          type: "error",
-          text: err instanceof Error ? err.message : "ลบคอมเมนต์ไม่สำเร็จ",
-        });
-      } finally {
-        setBusyId(null);
       }
+
+      setActionModal(null);
+      setReasonNote("");
+      await fetchAllAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "ดำเนินการไม่สำเร็จ",
+      });
+    } finally {
+      setBusyId(null);
     }
   };
 
   // เปลี่ยน Role สมาชิก
   const handleChangeUserRole = async (targetUser: ProfileRow, newRole: RoleType) => {
     if (targetUser.role === newRole) return;
-    if (targetUser.id === adminId && newRole !== "admin") {
-      setFeedback({
-        type: "error",
-        text: "ไม่สามารถลดสิทธิ์บัญชีแอดมินของตัวเองได้",
-      });
-      return;
-    }
 
     setFeedback(null);
     setBusyId(targetUser.id);
     try {
-      const { error: updateError } = await supabase
-        .from("profiles")
-        .update({ role: newRole })
-        .eq("id", targetUser.id);
-
-      if (updateError) throw updateError;
+      await requestAdminApi({
+        action: "change_user_role",
+        userId: targetUser.id,
+        role: newRole,
+      });
 
       setFeedback({
         type: "success",
@@ -547,8 +373,33 @@ export default function AdminDashboardPage() {
             <button
               type="button"
               onClick={async () => {
-                await supabase.auth.signOut();
-                router.replace("/Login");
+                try {
+                  const response = await fetch("/api/admin/logout", {
+                    method: "POST",
+                  });
+                  if (!response.ok) {
+                    throw new Error("ออกจากระบบผู้ดูแลระบบไม่สำเร็จ");
+                  }
+
+                  const {
+                    data: { session },
+                    error: sessionError,
+                  } = await supabase.auth.getSession();
+                  if (sessionError) throw sessionError;
+                  if (session) {
+                    const { error } = await supabase.auth.signOut();
+                    if (error) throw error;
+                  }
+                  router.replace("/Login");
+                } catch (error) {
+                  setFeedback({
+                    type: "error",
+                    text:
+                      error instanceof Error
+                        ? error.message
+                        : "ออกจากระบบไม่สำเร็จ",
+                  });
+                }
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-950/70 hover:bg-red-900 border border-red-800 text-xs font-semibold text-red-200 transition cursor-pointer"
             >

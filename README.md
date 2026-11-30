@@ -20,6 +20,17 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Admin access setup
+
+The Admin page uses the `ADMIN_ACCESS_CODE` cookie for access and performs its database operations through server-side API routes. Add these values to `.env.local` for local development and to the deployment platform's server environment for production:
+
+```env
+ADMIN_ACCESS_CODE=use-a-long-random-secret
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+```
+
+Keep `SUPABASE_SERVICE_ROLE_KEY` server-only: do not prefix it with `NEXT_PUBLIC_`, expose it to client code, or commit it to the repository. The existing `NEXT_PUBLIC_SUPABASE_URL` must also be configured. Restart the dev server after changing environment variables.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
