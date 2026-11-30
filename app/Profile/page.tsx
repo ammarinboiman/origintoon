@@ -65,6 +65,7 @@ function ProfilePageContent({
     const loadProfileAndNovels = async () => {
       setLoading(true);
       setFeedback(null);
+      setCurrentPage(1);
 
       const {
         data: { user },
@@ -111,10 +112,17 @@ function ProfilePageContent({
 
       if (isCancelled) return;
 
-      const { data: providers } = await supabase
+      const { data: providers, error: providersError } = await supabase
         .from("providers")
         .select("id, name, description")
         .eq("owner_id", targetUserId);
+
+      if (providersError) {
+        console.error("Unable to load providers:", providersError);
+        if (!isCancelled) {
+          setFeedback("ไม่สามารถโหลดข้อมูลค่ายแปล / นามปากกาได้");
+        }
+      }
 
       if (isCancelled) return;
 
@@ -144,13 +152,20 @@ function ProfilePageContent({
       });
 
       if (providerIds.length > 0) {
-        const { data: novelsData } = await supabase
+        const { data: novelsData, error: novelsError } = await supabase
           .from("novels")
           .select(
             "id, title, author, status, approval_status, cover_url, updated_at"
           )
           .in("provider_id", providerIds)
           .order("updated_at", { ascending: false });
+
+        if (novelsError) {
+          console.error("Unable to load novels:", novelsError);
+          if (!isCancelled) {
+            setFeedback("ไม่สามารถโหลดรายการนิยายได้");
+          }
+        }
 
         if (isCancelled) return;
 
@@ -159,10 +174,14 @@ function ProfilePageContent({
 
         const chapterCountMap: Record<string, number> = {};
         if (novelIds.length > 0) {
-          const { data: chapterRows } = await supabase
+          const { data: chapterRows, error: chaptersError } = await supabase
             .from("chapters")
             .select("novel_id")
             .in("novel_id", novelIds);
+
+          if (chaptersError) {
+            console.error("Unable to load chapters count:", chaptersError);
+          }
 
           for (const row of chapterRows ?? []) {
             chapterCountMap[row.novel_id] =
