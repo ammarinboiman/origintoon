@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -33,7 +33,7 @@ interface CommentItem {
   user_id: string;
 }
 
-export default function NovelDetailPage() {
+function NovelDetailContent() {
   const params = useParams<{ id: string }>();
   const novelId = params.id;
 
@@ -47,6 +47,8 @@ export default function NovelDetailPage() {
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
+
       const {
         data: { user },
       } = await supabase.auth.getUser();
@@ -85,6 +87,8 @@ export default function NovelDetailPage() {
           .eq("novel_id", novelId)
           .maybeSingle();
         setIsBookmarked(Boolean(bm));
+      } else {
+        setIsBookmarked(false);
       }
 
       setLoading(false);
@@ -94,7 +98,7 @@ export default function NovelDetailPage() {
   }, [novelId]);
 
   const toggleBookmark = async () => {
-    if (!userId) return;
+    if (!userId || !novelId) return;
     if (isBookmarked) {
       await supabase
         .from("bookmarks")
@@ -112,7 +116,7 @@ export default function NovelDetailPage() {
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId || !newComment.trim()) return;
+    if (!userId || !novelId || !newComment.trim()) return;
 
     const { data, error } = await supabase
       .from("comments")
@@ -131,8 +135,13 @@ export default function NovelDetailPage() {
     }
   };
 
-  if (loading) return <div className="p-8 text-center">กำลังโหลดข้อมูลนิยาย...</div>;
-  if (!novel) return <div className="p-8 text-center">ไม่พบเรื่องนิยายนี้</div>;
+  if (loading) {
+    return <div className="p-8 text-center">กำลังโหลดข้อมูลนิยาย...</div>;
+  }
+
+  if (!novel) {
+    return <div className="p-8 text-center">ไม่พบเรื่องนิยายนี้</div>;
+  }
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-8 space-y-8">
@@ -157,9 +166,15 @@ export default function NovelDetailPage() {
             </span>
           </div>
 
-          {novel.author && <p className="text-sm text-gray-600">ผู้แต่ง: {novel.author}</p>}
-          <p className="text-sm text-gray-600">ยอดเข้าชมรวม: {novel.views_total}</p>
-          <p className="text-sm leading-relaxed">{novel.synopsis || "ไม่มีเรื่องย่อ"}</p>
+          {novel.author && (
+            <p className="text-sm text-gray-600">ผู้แต่ง: {novel.author}</p>
+          )}
+          <p className="text-sm text-gray-600">
+            ยอดเข้าชมรวม: {novel.views_total}
+          </p>
+          <p className="text-sm leading-relaxed">
+            {novel.synopsis || "ไม่มีเรื่องย่อ"}
+          </p>
 
           {userId && (
             <button
@@ -167,25 +182,33 @@ export default function NovelDetailPage() {
               onClick={toggleBookmark}
               className="rounded-lg border px-4 py-2 text-sm font-medium"
             >
-              {isBookmarked ? "นำออกจากชั้นหนังสือแล้ว (กดเพื่อลบ)" : "+ เพิ่มเข้าชั้นหนังสือ"}
+              {isBookmarked
+                ? "นำออกจากชั้นหนังสือแล้ว (กดเพื่อลบ)"
+                : "+ เพิ่มเข้าชั้นหนังสือ"}
             </button>
           )}
         </div>
       </section>
 
       <section className="rounded-xl border p-6">
-        <h2 className="mb-4 text-xl font-semibold">รายการตอน ({chapters.length})</h2>
+        <h2 className="mb-4 text-xl font-semibold">
+          รายการตอน ({chapters.length})
+        </h2>
         {chapters.length === 0 ? (
           <p className="text-sm text-gray-500">ยังไม่มีตอนที่เผยแพร่</p>
         ) : (
           <ul className="divide-y">
             {chapters.map((ch) => (
-              <li key={ch.id} className="flex items-center justify-between py-3">
+              <li
+                key={ch.id}
+                className="flex items-center justify-between py-3"
+              >
                 <Link
                   href={`/Novels/${novel.id}/Chapters/${ch.chapter_number}`}
                   className="font-medium hover:underline"
                 >
-                  ตอนที่ {ch.chapter_number} {ch.title ? `- ${ch.title}` : ""}
+                  ตอนที่ {ch.chapter_number}{" "}
+                  {ch.title ? `- ${ch.title}` : ""}
                 </Link>
                 <span className="text-xs text-gray-500">วิว {ch.views}</span>
               </li>
@@ -215,7 +238,11 @@ export default function NovelDetailPage() {
           </form>
         ) : (
           <p className="text-sm text-gray-500">
-            กรุณา <Link href="/Login" className="underline">เข้าสู่ระบบ</Link> เพื่อแสดงความคิดเห็น
+            กรุณา{" "}
+            <Link href="/Login" className="underline">
+              เข้าสู่ระบบ
+            </Link>{" "}
+            เพื่อแสดงความคิดเห็น
           </p>
         )}
 
@@ -231,5 +258,17 @@ export default function NovelDetailPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+export default function NovelDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center">กำลังโหลดข้อมูลนิยาย...</div>
+      }
+    >
+      <NovelDetailContent />
+    </Suspense>
   );
 }
