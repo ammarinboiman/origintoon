@@ -2,15 +2,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeAdminRequest } from "@/lib/adminServer";
 
-type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
 
 type AdminAction =
   | { action: "approve_novel"; novelId: string }
   | { action: "reject_novel"; novelId: string; note: string }
   | { action: "delete_novel"; novelId: string; note: string }
-  | { action: "delete_comment"; commentId: string; note: string }
-  | { action: "change_user_role"; userId: string; role: RoleType };
+  | { action: "delete_comment"; commentId: string; note: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,17 +52,6 @@ function parseAction(value: unknown): AdminAction | null {
       return commentId && note
         ? { action: value.action, commentId, note }
         : null;
-    }
-    case "change_user_role": {
-      const userId = nonEmptyString(value.userId);
-      const role = value.role;
-      if (
-        !userId ||
-        (role !== "reader" && role !== "translator" && role !== "admin")
-      ) {
-        return null;
-      }
-      return { action: value.action, userId, role };
     }
     default:
       return null;
@@ -322,13 +309,6 @@ export async function POST(request: NextRequest) {
       adminNote: `ความคิดเห็นของคุณ ("${comment.content.slice(0, 60)}...") ถูกลบเนื่องจาก: ${action.note}`,
     });
     if (noticeError) return databaseError(noticeError);
-  } else {
-    const { error: updateError } = await client
-      .from("profiles")
-      .update({ role: action.role })
-      .eq("id", action.userId);
-
-    if (updateError) return databaseError(updateError.message);
   }
 
   return NextResponse.json(

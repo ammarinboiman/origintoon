@@ -281,34 +281,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // เปลี่ยน Role สมาชิก
-  const handleChangeUserRole = async (targetUser: ProfileRow, newRole: RoleType) => {
-    if (targetUser.role === newRole) return;
-
-    setFeedback(null);
-    setBusyId(targetUser.id);
-    try {
-      await requestAdminApi({
-        action: "change_user_role",
-        userId: targetUser.id,
-        role: newRole,
-      });
-
-      setFeedback({
-        type: "success",
-        text: `เปลี่ยนสิทธิ์ของ ${targetUser.display_name || targetUser.id.slice(0, 8)} เป็น "${newRole}" แล้ว`,
-      });
-      await fetchAllAdminData();
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        text: err instanceof Error ? err.message : "เปลี่ยนสิทธิ์ไม่สำเร็จ",
-      });
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   if (authChecking) {
     return (
       <div className="min-h-screen bg-[#181c22] text-white flex items-center justify-center">
@@ -770,7 +742,6 @@ export default function AdminDashboardPage() {
                       <th className="py-3 px-4">ชื่อผู้ใช้</th>
                       <th className="py-3 px-4">User ID</th>
                       <th className="py-3 px-4">สิทธิ์ปัจจุบัน (Role)</th>
-                      <th className="py-3 px-4">เปลี่ยนสิทธิ์</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -797,24 +768,6 @@ export default function AdminDashboardPage() {
                           >
                             {u.role}
                           </span>
-                        </td>
-                        <td className="py-3 px-4">
-                          <select
-                            aria-label={`เปลี่ยนสิทธิ์ของ ${u.display_name || u.id}`}
-                            disabled={busyId === u.id}
-                            value={u.role}
-                            onChange={(e) =>
-                              handleChangeUserRole(
-                                u,
-                                e.target.value as RoleType
-                              )
-                            }
-                            className="bg-[#14181f] border border-gray-600 rounded-md px-2.5 py-1 text-xs text-white outline-none focus:border-[#f97316]"
-                          >
-                            <option value="reader">reader</option>
-                            <option value="translator">translator</option>
-                            <option value="admin">admin</option>
-                          </select>
                         </td>
                       </tr>
                     ))}
