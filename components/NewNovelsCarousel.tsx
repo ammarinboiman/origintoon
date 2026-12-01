@@ -68,14 +68,14 @@ export default function NewNovelsCarousel({
 
   if (loading) {
     return (
-      <div className={`mx-4 sm:mx-6 ${heightClass} rounded-xl bg-[#2a3038] animate-pulse`} />
+      <div className={`mx-auto w-[88vw] sm:w-[62vw] lg:w-[min(680px,calc(100vw-48px))] ${heightClass} rounded-xl bg-[#2a3038] animate-pulse`} />
     );
   }
 
   if (novels.length === 0) {
     return (
       <div
-        className={`mx-4 sm:mx-6 ${heightClass} rounded-xl bg-[#2a3038] border border-gray-600/60 flex items-center justify-center`}
+        className={`mx-auto w-[88vw] sm:w-[62vw] lg:w-[min(680px,calc(100vw-48px))] ${heightClass} rounded-xl bg-[#2a3038] border border-gray-600/60 flex items-center justify-center`}
       >
         <p className="text-gray-400 text-sm">ยังไม่มีนิยายลงใหม่</p>
       </div>
@@ -84,7 +84,7 @@ export default function NewNovelsCarousel({
 
   return (
     <div
-      className="relative [--w:88vw] sm:[--w:62vw] lg:[--w:748px]"
+      className="relative [--w:88vw] sm:[--w:62vw] lg:[--w:min(680px,calc(100vw-48px))]"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >

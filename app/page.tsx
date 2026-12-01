@@ -15,7 +15,7 @@ import {
 import { toDisplayNovel, STATUS_LABEL } from "@/types/novel";
 import type { Novel } from "@/types/novel";
 
-const ITEMS_PER_PAGE = 8;
+const ITEMS_PER_PAGE = 12;
 const NEW_NOVELS_LIMIT = 8;
 const SEARCH_POOL_LIMIT = 200;
 
@@ -123,7 +123,7 @@ export default function HomePage() {
         <NewNovelsCarousel novels={newNovels} loading={newLoading} />
       </section>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pb-16">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pb-16">
         {errorMessage && (
           <p className="max-w-[740px] mx-auto mb-4 text-xs text-red-300 bg-red-950/60 border border-red-700 rounded px-3 py-2">
             {errorMessage}
@@ -131,7 +131,7 @@ export default function HomePage() {
         )}
 
         {/* Category Filter Bar */}
-        <section className="max-w-[740px] mx-auto mb-6">
+        <section className="mx-auto mb-6">
           <div className="flex items-center justify-between border border-gray-600/80 rounded-lg px-4 py-2 bg-[#1e2227]">
             <div className="flex items-center gap-3">
               <h1 className="text-xl font-extrabold text-[#f97316] tracking-wide">NOVEL</h1>
@@ -159,7 +159,7 @@ export default function HomePage() {
         </section>
 
         {/* Novel Grid */}
-        <section className="relative max-w-[820px] mx-auto flex items-center">
+        <section className="relative mx-auto flex items-center">
           <button
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
@@ -169,7 +169,7 @@ export default function HomePage() {
             <ChevronLeft className="w-7 h-7 text-white" />
           </button>
 
-          <div className="flex-1 max-w-[740px] mx-auto grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-6">
+          <div className="flex-1 mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-6">
             {loading ? (
               <p className="col-span-full text-center text-gray-400 py-10">กำลังโหลด...</p>
             ) : novels.length > 0 ? (

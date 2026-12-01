@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Library, Mail, UserRound } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 interface ProviderOption {
@@ -12,6 +15,41 @@ interface ProviderOption {
 const COVER_BUCKET = "covers";
 const MAX_COVER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function CreateNovelNavbar() {
+  return (
+    <header className="sticky top-0 z-50 w-full border-b border-gray-600/70 bg-[#1e2227]/95">
+      <nav
+        aria-label="เมนูหลัก"
+        className="grid h-10 grid-cols-3 items-center px-3 sm:px-6"
+      >
+        <Link
+          href="/Profile"
+          aria-label="ข้อมูลสมาชิก"
+          className="flex justify-start text-white transition-colors hover:text-[#f97316]"
+        >
+          <UserRound size={21} fill="white" strokeWidth={2} />
+        </Link>
+
+        <Link
+          href="/"
+          aria-label="คลังนิยาย"
+          className="flex justify-center text-white transition-colors hover:text-[#f97316]"
+        >
+          <Library size={21} strokeWidth={2.5} />
+        </Link>
+
+        <Link
+          href="/messages"
+          aria-label="ข้อความ"
+          className="flex justify-end text-white transition-colors hover:text-[#f97316]"
+        >
+          <Mail size={21} strokeWidth={2.5} />
+        </Link>
+      </nav>
+    </header>
+  );
+}
 
 export default function CreateNovelPage() {
   const router = useRouter();
@@ -192,6 +230,19 @@ export default function CreateNovelPage() {
       status: "pending",
     });
 
+    flushSync(() => {
+      setCoverUrl("");
+      setPreviewUrl(null);
+      setTitle("");
+      setAlternativeTitles("");
+      setAuthor("");
+      setProviderId(providers[0]?.id ?? "");
+      setStatus("ongoing");
+      setSynopsis("");
+      setIsNsfw(false);
+      setErrorMsg(null);
+      setSubmitting(false);
+    });
     router.push("/Profile");
   };
 
@@ -199,25 +250,30 @@ export default function CreateNovelPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#1c2128] text-gray-200 flex items-center justify-center">
-        กำลังโหลดข้อมูล...
-      </div>
+      <>
+        <CreateNovelNavbar />
+        <main className="flex min-h-[calc(100vh-2.5rem)] items-center justify-center bg-[#1c2128] text-gray-200">
+          กำลังโหลดข้อมูล...
+        </main>
+      </>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#1c2128] py-10 px-4">
-      <div className="mx-auto max-w-2xl rounded-2xl bg-[#d3d5d8] text-gray-900 shadow-xl p-6 sm:p-10">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
-            สร้างเรื่องนิยายใหม่
-          </h1>
-          <span className="rounded-md border border-blue-500 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-            เรื่องใหม่
-          </span>
-        </div>
+    <>
+      <CreateNovelNavbar />
+      <main className="min-h-[calc(100vh-2.5rem)] bg-[#1c2128] px-4 py-10">
+        <div className="mx-auto max-w-2xl rounded-2xl bg-[#d3d5d8] p-6 text-gray-900 shadow-xl sm:p-10">
+          <div className="mb-6 flex items-center justify-between">
+            <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">
+              สร้างเรื่องนิยายใหม่
+            </h1>
+            <span className="rounded-md border border-blue-500 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+              เรื่องใหม่
+            </span>
+          </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5">
           {/* ส่วนอัปโหลดและพรีวิวหน้าปกแนวตั้งตาม mockup */}
           <div className="flex flex-col items-center">
             <p className="mb-2 text-sm font-bold text-blue-700">
@@ -392,8 +448,9 @@ export default function CreateNovelPage() {
               {submitting ? "กำลังบันทึก..." : "ยืนยันส่งคำขออนุมัติ"}
             </button>
           </div>
-        </form>
-      </div>
-    </main>
+          </form>
+        </div>
+      </main>
+    </>
   );
 }
