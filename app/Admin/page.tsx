@@ -614,7 +614,7 @@ export default function AdminDashboardPage() {
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <Link
-                            href={`/Novels/${novel.id}`}
+                            href={`/Novels/${novel.id}?preview=1`}
                             target="_blank"
                             className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
                           >

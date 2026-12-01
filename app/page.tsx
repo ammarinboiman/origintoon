@@ -169,7 +169,7 @@ export default function HomePage() {
             <ChevronLeft className="w-7 h-7 text-white" />
           </button>
 
-          <div className="flex-1 mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-6">
+          <div className="flex-1 mx-auto grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4">
             {loading ? (
               <p className="col-span-full text-center text-gray-400 py-10">กำลังโหลด...</p>
             ) : novels.length > 0 ? (

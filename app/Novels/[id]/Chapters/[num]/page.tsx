@@ -3,7 +3,8 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { MessageCircle, Send } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 interface ChapterData {
@@ -31,6 +32,13 @@ interface NovelHeaderData {
   is_nsfw: boolean;
 }
 
+interface CommentItem {
+  id: string;
+  content: string;
+  created_at: string;
+  user_id: string;
+}
+
 function isViewCounterResult(value: unknown): value is ViewCounterResult {
   if (typeof value !== "object" || value === null) return false;
   const result = value as Record<string, unknown>;
@@ -40,10 +48,20 @@ function isViewCounterResult(value: unknown): value is ViewCounterResult {
   );
 }
 
+function formatDate(date: string) {
+  return new Date(date).toLocaleDateString("th-TH", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 function ReadChapterPageContent() {
   const params = useParams<{ id: string; num: string }>();
+  const searchParams = useSearchParams();
   const novelId = params.id;
   const chapterNum = Number(params.num);
+  const isAdminPreview = searchParams.get("preview") === "1";
 
   const [novel, setNovel] = useState<NovelHeaderData | null>(null);
   const [chapter, setChapter] = useState<ChapterData | null>(null);
@@ -56,6 +74,12 @@ function ReadChapterPageContent() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
+  const [comments, setComments] = useState<CommentItem[]>([]);
+  const [commentsError, setCommentsError] = useState("");
+  const [userId, setUserId] = useState<string | null>(null);
+  const [newComment, setNewComment] = useState("");
+  const [commentError, setCommentError] = useState("");
+  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const countedChapterId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -65,10 +89,44 @@ function ReadChapterPageContent() {
       setLoading(true);
       setLoadError(null);
       setViewError(null);
+      setComments([]);
+      setCommentsError("");
+      setUserId(null);
+      setNewComment("");
+      setCommentError("");
 
       try {
         if (!novelId || !Number.isInteger(chapterNum) || chapterNum < 1) {
           throw new Error("หมายเลขตอนที่ต้องการไม่ถูกต้อง");
+        }
+
+        if (isAdminPreview) {
+          const query = new URLSearchParams({
+            novelId,
+            chapterNumber: String(chapterNum),
+          });
+          const response = await fetch(
+            `/api/admin/novel-preview?${query.toString()}`,
+            { cache: "no-store" }
+          );
+          const result: {
+            novel?: NovelHeaderData;
+            chapter?: ChapterData;
+            previousChapterNumber?: number | null;
+            nextChapterNumber?: number | null;
+            message?: string;
+          } = await response.json();
+
+          if (!response.ok || !result.novel || !result.chapter) {
+            throw new Error(result.message || "เปิดหน้าพรีวิวตอนไม่สำเร็จ");
+          }
+          if (cancelled) return;
+
+          setNovel(result.novel);
+          setChapter(result.chapter);
+          setPreviousChapterNumber(result.previousChapterNumber ?? null);
+          setNextChapterNumber(result.nextChapterNumber ?? null);
+          return;
         }
 
         const [novelResult, chapterResult] = await Promise.all([
@@ -126,6 +184,7 @@ function ReadChapterPageContent() {
         setNextChapterNumber(nextResult.data?.chapter_number ?? null);
 
         if (
+          !isAdminPreview &&
           loadedNovel.approval_status === "approved" &&
           countedChapterId.current !== loadedChapter.id
         ) {
@@ -138,6 +197,11 @@ function ReadChapterPageContent() {
               );
 
               if (cancelled) return;
+              if (viewCountError) {
+                console.error("Failed to record chapter view:", viewCountError);
+                setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
+                return;
+              }
               if (!isViewCounterResult(data)) {
                 console.error("Chapter view counter returned invalid values");
                 setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
@@ -156,13 +220,33 @@ function ReadChapterPageContent() {
           void recordChapterView();
         }
 
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const [commentsResult, authResult] = await Promise.all([
+          supabase
+            .from("comments")
+            .select("id, content, created_at, user_id")
+            .eq("novel_id", novelId)
+            .eq("chapter_id", loadedChapter.id)
+            .order("created_at", { ascending: false }),
+          supabase.auth.getSession(),
+        ]);
 
-        if (user && !cancelled) {
+        if (cancelled) return;
+        if (commentsResult.error) {
+          console.error("Failed to load comments:", commentsResult.error);
+          setCommentsError("โหลดความคิดเห็นไม่สำเร็จ");
+        } else {
+          setComments(commentsResult.data ?? []);
+        }
+
+        const { session } = authResult.data;
+        if (authResult.error) {
+          console.error("Failed to load current user:", authResult.error);
+        } else {
+          setUserId(session?.user.id ?? null);
+        }
+        if (session?.user && !cancelled) {
           await supabase.from("reading_history").upsert({
-            user_id: user.id,
+            user_id: session.user.id,
             novel_id: novelId,
             last_chapter_id: loadedChapter.id,
             updated_at: new Date().toISOString(),
@@ -183,7 +267,49 @@ function ReadChapterPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [novelId, chapterNum]);
+  }, [isAdminPreview, novelId, chapterNum]);
+
+  const handleAddComment = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (
+      !userId ||
+      !novelId ||
+      !chapter ||
+      !newComment.trim() ||
+      isSubmittingComment
+    ) {
+      return;
+    }
+
+    setIsSubmittingComment(true);
+    setCommentError("");
+
+    try {
+      const { data, error } = await supabase
+        .from("comments")
+        .insert({
+          user_id: userId,
+          novel_id: novelId,
+          chapter_id: chapter.id,
+          content: newComment.trim(),
+        })
+        .select("id, content, created_at, user_id")
+        .single();
+
+      if (error) {
+        console.error("Failed to add comment:", error);
+        setCommentError("ส่งความคิดเห็นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+      } else if (data) {
+        setComments((previous) => [data, ...previous]);
+        setNewComment("");
+      }
+    } catch (error) {
+      console.error("Failed to add comment:", error);
+      setCommentError("ส่งความคิดเห็นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setIsSubmittingComment(false);
+    }
+  };
 
   if (loading) {
     return <div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>;
@@ -195,6 +321,8 @@ function ReadChapterPageContent() {
       </div>
     );
   }
+
+  const previewQuery = isAdminPreview ? "?preview=1" : "";
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:py-10">
@@ -232,7 +360,7 @@ function ReadChapterPageContent() {
 
           <div className="min-w-0 flex-1 text-center sm:text-left">
             <Link
-              href={`/Novels/${novel.id}`}
+              href={`/Novels/${novel.id}${previewQuery}`}
               className="text-sm font-medium text-orange-300 hover:text-orange-200 hover:underline"
             >
               ← กลับหน้าหลักของเรื่อง
@@ -290,7 +418,7 @@ function ReadChapterPageContent() {
       >
         {previousChapterNumber ? (
           <Link
-            href={`/Novels/${novelId}/Chapters/${previousChapterNumber}`}
+            href={`/Novels/${novelId}/Chapters/${previousChapterNumber}${previewQuery}`}
             className="flex min-h-11 flex-1 items-center justify-center rounded-xl border border-gray-600 bg-[#252b33] px-4 py-3 text-sm font-semibold text-gray-100 transition hover:border-orange-400 hover:bg-[#303741] sm:flex-none"
           >
             ← ตอนก่อนหน้า
@@ -306,7 +434,7 @@ function ReadChapterPageContent() {
         )}
 
         <Link
-          href={`/Novels/${novelId}`}
+          href={`/Novels/${novelId}${previewQuery}`}
           className="hidden px-3 py-2 text-sm text-gray-400 transition hover:text-white sm:block"
         >
           สารบัญตอน
@@ -314,7 +442,7 @@ function ReadChapterPageContent() {
 
         {nextChapterNumber ? (
           <Link
-            href={`/Novels/${novelId}/Chapters/${nextChapterNumber}`}
+            href={`/Novels/${novelId}/Chapters/${nextChapterNumber}${previewQuery}`}
             className="flex min-h-11 flex-1 items-center justify-center rounded-xl bg-orange-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-orange-500 sm:flex-none"
           >
             ตอนถัดไป →
@@ -329,6 +457,90 @@ function ReadChapterPageContent() {
           </button>
         )}
       </nav>
+
+      {!isAdminPreview && (
+        <section className="mx-auto max-w-3xl overflow-hidden rounded-2xl border border-gray-700/70 bg-[#222830] shadow-lg">
+        <div className="flex items-center gap-3 border-b border-gray-600/70 px-5 py-5 sm:px-7">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-300">
+            <MessageCircle className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="text-xl font-bold text-white">ความคิดเห็น</h2>
+            <p className="text-xs text-gray-400">
+              พูดคุยเกี่ยวกับตอนที่ {chapter.chapter_number}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-5 p-5 sm:p-7">
+          {userId ? (
+            <form onSubmit={handleAddComment} className="space-y-3">
+              <textarea
+                rows={3}
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                placeholder="เขียนความคิดเห็นของคุณ..."
+                className="w-full resize-y rounded-2xl border border-white/10 bg-[#1d2126] p-4 text-sm text-white outline-none transition placeholder:text-gray-500 focus:border-orange-400/60 focus:ring-2 focus:ring-orange-400/10"
+              />
+              {commentError && (
+                <p role="alert" className="text-sm text-rose-300">
+                  {commentError}
+                </p>
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={!newComment.trim() || isSubmittingComment}
+                  className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  {isSubmittingComment ? "กำลังส่ง..." : "ส่งความคิดเห็น"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="rounded-2xl border border-white/10 bg-black/10 p-4 text-sm text-gray-400">
+              <Link
+                href="/Login"
+                className="font-semibold text-orange-300 hover:text-orange-200"
+              >
+                เข้าสู่ระบบ
+              </Link>{" "}
+              เพื่อแสดงความคิดเห็น
+            </p>
+          )}
+
+          {commentsError ? (
+            <p role="alert" className="text-sm text-rose-300">
+              {commentsError}
+            </p>
+          ) : comments.length > 0 ? (
+            <div className="space-y-3">
+              {comments.map((comment) => (
+                <article
+                  key={comment.id}
+                  className="rounded-2xl border border-white/[0.07] bg-black/10 p-4"
+                >
+                  <p className="whitespace-pre-wrap text-sm leading-6 text-gray-200">
+                    {comment.content}
+                  </p>
+                  <time
+                    dateTime={comment.created_at}
+                    className="mt-3 block text-xs text-gray-500"
+                  >
+                    {formatDate(comment.created_at)}
+                  </time>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="py-2 text-center text-sm text-gray-500">
+              ยังไม่มีความคิดเห็น เป็นคนแรกที่เริ่มพูดคุยได้เลย
+            </p>
+          )}
+        </div>
+        </section>
+      )}
     </main>
   );
 }
