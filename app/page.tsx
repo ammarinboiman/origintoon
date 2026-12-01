@@ -15,7 +15,7 @@ import {
 import { toDisplayNovel, STATUS_LABEL } from "@/types/novel";
 import type { Novel } from "@/types/novel";
 
-const ITEMS_PER_PAGE = 24;
+const ITEMS_PER_PAGE = 18;
 const NEW_NOVELS_LIMIT = 8;
 const SEARCH_POOL_LIMIT = 200;
 
@@ -169,7 +169,7 @@ export default function HomePage() {
             <ChevronLeft className="w-7 h-7 text-white" />
           </button>
 
-          <div className="flex-1 mx-auto grid grid-cols-4 gap-x-4 gap-y-6 sm:grid-cols-6">
+          <div className="flex-1 mx-auto grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-6">
             {loading ? (
               <p className="col-span-full text-center text-gray-400 py-10">กำลังโหลด...</p>
             ) : novels.length > 0 ? (
