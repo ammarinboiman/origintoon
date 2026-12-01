@@ -1,10 +1,11 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { reportViewCounterError } from "@/lib/viewCounterErrors";
 
 interface ChapterData {
   id: string;
@@ -15,6 +16,11 @@ interface ChapterData {
   views: number;
 }
 
+interface ViewCounterResult {
+  chapter_views: number;
+  novel_views: number;
+}
+
 interface NovelHeaderData {
   id: string;
   title: string;
@@ -22,7 +28,17 @@ interface NovelHeaderData {
   author: string | null;
   synopsis: string | null;
   status: string;
+  approval_status: string;
   is_nsfw: boolean;
+}
+
+function isViewCounterResult(value: unknown): value is ViewCounterResult {
+  if (typeof value !== "object" || value === null) return false;
+  const result = value as Record<string, unknown>;
+  return (
+    typeof result.chapter_views === "number" &&
+    typeof result.novel_views === "number"
+  );
 }
 
 function ReadChapterPageContent() {
@@ -40,6 +56,8 @@ function ReadChapterPageContent() {
   );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const countedChapterId = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,6 +65,7 @@ function ReadChapterPageContent() {
     const loadChapter = async () => {
       setLoading(true);
       setLoadError(null);
+      setViewError(null);
 
       try {
         if (!novelId || !Number.isInteger(chapterNum) || chapterNum < 1) {
@@ -56,7 +75,9 @@ function ReadChapterPageContent() {
         const [novelResult, chapterResult] = await Promise.all([
           supabase
             .from("novels")
-            .select("id, title, cover_url, author, synopsis, status, is_nsfw")
+            .select(
+              "id, title, cover_url, author, synopsis, status, approval_status, is_nsfw"
+            )
             .eq("id", novelId)
             .maybeSingle(),
           supabase
@@ -72,6 +93,8 @@ function ReadChapterPageContent() {
         if (!novelResult.data || !chapterResult.data) {
           throw new Error("ไม่พบตอนที่ต้องการอ่าน");
         }
+        const loadedNovel = novelResult.data;
+        const loadedChapter = chapterResult.data;
 
         const [previousResult, nextResult] = await Promise.all([
           supabase
@@ -96,12 +119,49 @@ function ReadChapterPageContent() {
         if (nextResult.error) throw nextResult.error;
         if (cancelled) return;
 
-        setNovel(novelResult.data);
-        setChapter(chapterResult.data);
+        setNovel(loadedNovel);
+        setChapter(loadedChapter);
         setPreviousChapterNumber(
           previousResult.data?.chapter_number ?? null
         );
         setNextChapterNumber(nextResult.data?.chapter_number ?? null);
+
+        if (
+          loadedNovel.approval_status === "approved" &&
+          countedChapterId.current !== loadedChapter.id
+        ) {
+          countedChapterId.current = loadedChapter.id;
+          const recordChapterView = async () => {
+            try {
+              const { data, error: viewCountError } = await supabase.rpc(
+                "record_chapter_view",
+                { p_chapter_id: loadedChapter.id }
+              );
+
+              if (cancelled) return;
+              if (viewCountError) {
+                setViewError(
+                  reportViewCounterError("Record chapter view", viewCountError)
+                );
+                return;
+              }
+              if (!isViewCounterResult(data)) {
+                console.error("Chapter view counter returned invalid values");
+                setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
+                return;
+              }
+
+              setChapter((current) => {
+                if (!current || current.id !== loadedChapter.id) return current;
+                return { ...current, views: data.chapter_views };
+              });
+            } catch (error) {
+              console.error("Failed to record chapter view:", error);
+              if (!cancelled) setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
+            }
+          };
+          void recordChapterView();
+        }
 
         const {
           data: { user },
@@ -111,7 +171,7 @@ function ReadChapterPageContent() {
           await supabase.from("reading_history").upsert({
             user_id: user.id,
             novel_id: novelId,
-            last_chapter_id: chapterResult.data.id,
+            last_chapter_id: loadedChapter.id,
             updated_at: new Date().toISOString(),
           });
         }
@@ -221,6 +281,11 @@ function ReadChapterPageContent() {
             วิว {chapter.views}
           </span>
         </div>
+        {viewError && (
+          <p role="alert" className="mb-4 text-xs text-rose-300">
+            {viewError}
+          </p>
+        )}
         <article className="whitespace-pre-line break-words text-base leading-8 text-gray-100 sm:text-lg sm:leading-9">
           {chapter.content}
         </article>

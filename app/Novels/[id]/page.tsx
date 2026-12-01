@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { STATUS_LABEL, type NovelStatus } from "@/types/novel";
+import { reportViewCounterError } from "@/lib/viewCounterErrors";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
@@ -73,8 +74,10 @@ function NovelDetailContent() {
   const [loadError, setLoadError] = useState("");
   const [chapterError, setChapterError] = useState("");
   const [commentsError, setCommentsError] = useState("");
+  const [viewError, setViewError] = useState("");
   const [commentError, setCommentError] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const countedNovelId = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,18 +87,19 @@ function NovelDetailContent() {
       setLoadError("");
       setChapterError("");
       setCommentsError("");
+      setViewError("");
 
       const {
-        data: { user },
+        data: { session },
         error: authError,
-      } = await supabase.auth.getUser();
+      } = await supabase.auth.getSession();
 
       if (authError) {
         console.error("Failed to load current user:", authError);
       }
 
       if (cancelled) return;
-      setUserId(user?.id ?? null);
+      setUserId(session?.user.id ?? null);
 
       const { data: novelData, error: novelError } = await supabase
         .from("novels")
@@ -112,6 +116,47 @@ function NovelDetailContent() {
         return;
       }
       setNovel(novelData);
+
+      if (
+        novelData.approval_status === "approved" &&
+        countedNovelId.current !== novelId
+      ) {
+        countedNovelId.current = novelId;
+        const recordNovelView = async () => {
+          try {
+            const { data: updatedViews, error: viewCountError } =
+              await supabase.rpc("record_novel_view", {
+                p_novel_id: novelId,
+              });
+
+            if (cancelled) return;
+            if (viewCountError) {
+              setViewError(
+                reportViewCounterError("Record novel view", viewCountError)
+              );
+              return;
+            }
+            if (
+              typeof updatedViews !== "number" ||
+              !Number.isFinite(updatedViews)
+            ) {
+              console.error("Novel view counter returned an invalid value");
+              setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
+              return;
+            }
+
+            setNovel((current) =>
+              current?.id === novelId
+                ? { ...current, views_total: updatedViews }
+                : current
+            );
+          } catch (error) {
+            console.error("Failed to record novel view:", error);
+            if (!cancelled) setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
+          }
+        };
+        void recordNovelView();
+      }
 
       const { data: chapterData, error: chaptersQueryError } = await supabase
         .from("chapters")
@@ -273,6 +318,11 @@ function NovelDetailContent() {
                 {chapters.length} ตอน
               </span>
             </div>
+            {viewError && (
+              <p role="alert" className="mt-2 text-xs text-rose-300">
+                {viewError}
+              </p>
+            )}
 
             <div className="mt-6 border-t border-white/10 pt-5">
               <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-200">

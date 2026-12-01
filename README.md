@@ -31,6 +31,12 @@ SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
 
 Keep `SUPABASE_SERVICE_ROLE_KEY` server-only: do not prefix it with `NEXT_PUBLIC_`, expose it to client code, or commit it to the repository. The existing `NEXT_PUBLIC_SUPABASE_URL` must also be configured. Restart the dev server after changing environment variables.
 
+## View counters
+
+Apply `supabase/migrations/20261201000000_record_page_views.sql` to the Supabase project (for example, in the Supabase SQL Editor) before using the view counters. Opening an approved novel increments its total views; opening one of its chapters increments both that chapter's views and the novel's total. Each page visit, including a reload, counts as a view.
+
+If the app reports that the view-counter function is missing, verify that this migration was run against the same Supabase project as `NEXT_PUBLIC_SUPABASE_URL`. The migration also requests a PostgREST schema-cache reload.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
