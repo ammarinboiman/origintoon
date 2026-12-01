@@ -142,6 +142,7 @@ function ReadChapterPageContent() {
             .select("id, novel_id, chapter_number, title, content, views")
             .eq("novel_id", novelId)
             .eq("chapter_number", chapterNum)
+            .eq("approval_status", "approved")
             .maybeSingle(),
         ]);
 
@@ -158,6 +159,7 @@ function ReadChapterPageContent() {
             .from("chapters")
             .select("chapter_number")
             .eq("novel_id", novelId)
+            .eq("approval_status", "approved")
             .lt("chapter_number", chapterNum)
             .order("chapter_number", { ascending: false })
             .limit(1)
@@ -166,6 +168,7 @@ function ReadChapterPageContent() {
             .from("chapters")
             .select("chapter_number")
             .eq("novel_id", novelId)
+            .eq("approval_status", "approved")
             .gt("chapter_number", chapterNum)
             .order("chapter_number", { ascending: true })
             .limit(1)

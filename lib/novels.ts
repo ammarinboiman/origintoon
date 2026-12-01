@@ -29,6 +29,7 @@ export async function getPublishedNovels(options?: {
     .from("novels")
     .select(NOVEL_SELECT)
     .eq("approval_status", "approved")
+    .eq("chapters.approval_status", "approved")
     .order("updated_at", { ascending: false })
     .range(offset, offset + limit - 1);
 
@@ -45,6 +46,7 @@ export async function getNewestNovels(limit = 6) {
     .from("novels")
     .select(NOVEL_SELECT)
     .eq("approval_status", "approved")
+    .eq("chapters.approval_status", "approved")
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -72,6 +74,7 @@ export async function getSearchableNovels(limit = 500) {
     .from("novels")
     .select(NOVEL_SELECT)
     .eq("approval_status", "approved")
+    .eq("chapters.approval_status", "approved")
     .order("updated_at", { ascending: false })
     .limit(limit);
 

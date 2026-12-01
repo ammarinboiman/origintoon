@@ -7,6 +7,9 @@ type ApprovalStatus = "pending" | "approved" | "rejected";
 type AdminAction =
   | { action: "approve_novel"; novelId: string }
   | { action: "reject_novel"; novelId: string; note: string }
+  | { action: "approve_chapter"; chapterId: string }
+  | { action: "reject_chapter"; chapterId: string; note: string }
+  | { action: "delete_chapter"; chapterId: string; note: string }
   | { action: "delete_novel"; novelId: string; note: string }
   | { action: "delete_comment"; commentId: string; note: string };
 
@@ -38,12 +41,30 @@ function parseAction(value: unknown): AdminAction | null {
       const novelId = nonEmptyString(value.novelId);
       return novelId ? { action: value.action, novelId } : null;
     }
+    case "approve_chapter": {
+      const chapterId = nonEmptyString(value.chapterId);
+      return chapterId ? { action: value.action, chapterId } : null;
+    }
     case "reject_novel":
     case "delete_novel": {
       const novelId = nonEmptyString(value.novelId);
       const note = actionNote(value.note);
       return novelId && note
         ? { action: value.action, novelId, note }
+        : null;
+    }
+    case "reject_chapter": {
+      const chapterId = nonEmptyString(value.chapterId);
+      const note = actionNote(value.note);
+      return chapterId && note
+        ? { action: value.action, chapterId, note }
+        : null;
+    }
+    case "delete_chapter": {
+      const chapterId = nonEmptyString(value.chapterId);
+      const note = actionNote(value.note);
+      return chapterId && note
+        ? { action: value.action, chapterId, note }
         : null;
     }
     case "delete_comment": {
@@ -116,33 +137,45 @@ export async function GET(request: NextRequest) {
   const authorization = await authorizeAdminRequest(request);
   if (!authorization.ok) return authorization.response;
 
-  const [novelsRes, ticketsRes, commentsRes, usersRes] = await Promise.all([
-    authorization.client
-      .from("novels")
-      .select(
-        "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, providers(name, owner_id)"
-      )
-      .order("created_at", { ascending: false }),
-    authorization.client
-      .from("tickets")
-      .select(
-        "id, user_id, type, target_id, title, details, status, admin_note, created_at, profiles!tickets_user_id_fkey(display_name)"
-      )
-      .order("created_at", { ascending: false }),
-    authorization.client
-      .from("comments")
-      .select(
-        "id, user_id, novel_id, content, created_at, profiles(display_name), novels(title)"
-      )
-      .order("created_at", { ascending: false })
-      .limit(50),
-    authorization.client
-      .from("profiles")
-      .select("id, display_name, avatar_url, role, created_at")
-      .order("created_at", { ascending: false }),
-  ]);
+  const [novelsRes, chaptersRes, ticketsRes, commentsRes, usersRes] =
+    await Promise.all([
+      authorization.client
+        .from("novels")
+        .select(
+          "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, providers(name, owner_id)"
+        )
+        .order("created_at", { ascending: false }),
+      authorization.client
+        .from("chapters")
+        .select(
+          "id, novel_id, chapter_number, title, approval_status, views, published_at, novels(title)"
+        )
+        .order("published_at", { ascending: false }),
+      authorization.client
+        .from("tickets")
+        .select(
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, profiles!tickets_user_id_fkey(display_name)"
+        )
+        .order("created_at", { ascending: false }),
+      authorization.client
+        .from("comments")
+        .select(
+          "id, user_id, novel_id, content, created_at, profiles(display_name), novels(title)"
+        )
+        .order("created_at", { ascending: false })
+        .limit(50),
+      authorization.client
+        .from("profiles")
+        .select("id, display_name, avatar_url, role, created_at")
+        .order("created_at", { ascending: false }),
+    ]);
 
-  const error = novelsRes.error ?? ticketsRes.error ?? commentsRes.error ?? usersRes.error;
+  const error =
+    novelsRes.error ??
+    chaptersRes.error ??
+    ticketsRes.error ??
+    commentsRes.error ??
+    usersRes.error;
   if (error) return databaseError(error.message);
 
   return NextResponse.json(
@@ -150,6 +183,10 @@ export async function GET(request: NextRequest) {
       novels: (novelsRes.data ?? []).map((novel) => ({
         ...novel,
         providers: firstRelation(novel.providers),
+      })),
+      chapters: (chaptersRes.data ?? []).map((chapter) => ({
+        ...chapter,
+        novels: firstRelation(chapter.novels),
       })),
       tickets: (ticketsRes.data ?? []).map((ticket) => ({
         ...ticket,
@@ -243,6 +280,100 @@ export async function POST(request: NextRequest) {
             ? "ผลงานของคุณผ่านการตรวจสอบและเผยแพร่บน OriginTOON เรียบร้อยแล้ว"
             : `เหตุผลที่ไม่ผ่านการอนุมัติ: ${action.note}`,
         status,
+      });
+
+      if (noticeError) return databaseError(noticeError);
+    }
+  } else if (
+    action.action === "approve_chapter" ||
+    action.action === "reject_chapter"
+  ) {
+    const { data: chapter, error: chapterError } = await client
+      .from("chapters")
+      .select(
+        "id, novel_id, chapter_number, title, novels(title, providers(owner_id))"
+      )
+      .eq("id", action.chapterId)
+      .maybeSingle();
+
+    if (chapterError) return databaseError(chapterError.message);
+    if (!chapter) {
+      return NextResponse.json(
+        { message: "ไม่พบตอนที่ต้องการดำเนินการ" },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const status =
+      action.action === "approve_chapter" ? "approved" : "rejected";
+    const { error: updateError } = await client
+      .from("chapters")
+      .update({
+        approval_status: status,
+        ...(status === "approved"
+          ? { published_at: new Date().toISOString() }
+          : {}),
+      })
+      .eq("id", action.chapterId);
+
+    if (updateError) return databaseError(updateError.message);
+
+    const novel = firstRelation(chapter.novels);
+    const provider = novel ? firstRelation(novel.providers) : null;
+    if (provider?.owner_id) {
+      const chapterLabel = `ตอนที่ ${chapter.chapter_number}${
+        chapter.title ? ` - ${chapter.title}` : ""
+      }`;
+      const novelTitle = novel?.title || "นิยาย";
+      const noticeError = await sendOneWayAdminNotice(client, {
+        recipientUserId: provider.owner_id,
+        title:
+          action.action === "approve_chapter"
+            ? `อนุมัติตอน: ${chapterLabel}`
+            : `ไม่อนุมัติตอน: ${chapterLabel}`,
+        adminNote:
+          action.action === "approve_chapter"
+            ? `ตอน "${chapterLabel}" ในเรื่อง "${novelTitle}" ผ่านการตรวจสอบและเผยแพร่แล้ว`
+            : `ตอน "${chapterLabel}" ในเรื่อง "${novelTitle}" ไม่ผ่านการอนุมัติ: ${action.note}`,
+        status,
+      });
+
+      if (noticeError) return databaseError(noticeError);
+    }
+  } else if (action.action === "delete_chapter") {
+    const { data: chapter, error: chapterError } = await client
+      .from("chapters")
+      .select(
+        "id, novel_id, chapter_number, title, novels(title, providers(owner_id))"
+      )
+      .eq("id", action.chapterId)
+      .maybeSingle();
+
+    if (chapterError) return databaseError(chapterError.message);
+    if (!chapter) {
+      return NextResponse.json(
+        { message: "ไม่พบตอนที่ต้องการลบ" },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const { error: deleteError } = await client
+      .from("chapters")
+      .delete()
+      .eq("id", action.chapterId);
+
+    if (deleteError) return databaseError(deleteError.message);
+
+    const novel = firstRelation(chapter.novels);
+    const provider = novel ? firstRelation(novel.providers) : null;
+    if (provider?.owner_id) {
+      const chapterLabel = `ตอนที่ ${chapter.chapter_number}${
+        chapter.title ? ` - ${chapter.title}` : ""
+      }`;
+      const noticeError = await sendOneWayAdminNotice(client, {
+        recipientUserId: provider.owner_id,
+        title: `แจ้งลบตอน: ${chapterLabel}`,
+        adminNote: `ตอน "${chapterLabel}" ในเรื่อง "${novel?.title || "นิยาย"}" ถูกลบโดยแอดมิน: ${action.note}`,
       });
 
       if (noticeError) return databaseError(noticeError);

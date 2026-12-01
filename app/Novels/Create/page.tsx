@@ -221,7 +221,7 @@ export default function CreateNovelPage() {
     }
 
     // สร้างคำขออนุมัติในตาราง tickets
-    await supabase.from("tickets").insert({
+    const { error: ticketError } = await supabase.from("tickets").insert({
       user_id: userId,
       type: "publish_novel",
       target_id: createdNovel.id,
@@ -229,6 +229,9 @@ export default function CreateNovelPage() {
       details: `ค่ายแปล/นามปากกา: ${validProvider.name}`,
       status: "pending",
     });
+    if (ticketError) {
+      console.error("Failed to create novel approval ticket:", ticketError);
+    }
 
     flushSync(() => {
       setCoverUrl("");
@@ -243,7 +246,7 @@ export default function CreateNovelPage() {
       setErrorMsg(null);
       setSubmitting(false);
     });
-    router.push("/Profile");
+    router.push("/Profile?novelCreated=1");
   };
 
   const activeImageSrc = previewUrl || (coverUrl.trim() ? coverUrl.trim() : null);

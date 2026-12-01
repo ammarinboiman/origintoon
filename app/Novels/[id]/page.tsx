@@ -115,6 +115,7 @@ function NovelDetailContent() {
         .from("chapters")
         .select("id, chapter_number, title, views, published_at")
         .eq("novel_id", novelId)
+        .eq("approval_status", "approved")
         .order("chapter_number", { ascending: true });
 
       if (cancelled) return;

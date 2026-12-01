@@ -47,6 +47,19 @@ interface NovelRow {
   } | null;
 }
 
+interface ChapterRow {
+  id: string;
+  novel_id: string;
+  chapter_number: number;
+  title: string | null;
+  approval_status: ApprovalStatus;
+  views: number;
+  published_at: string;
+  novels: {
+    title: string;
+  } | null;
+}
+
 interface TicketRow {
   id: string;
   user_id: string;
@@ -78,6 +91,7 @@ interface CommentRow {
 
 interface AdminDashboardData {
   novels: NovelRow[];
+  chapters: ChapterRow[];
   tickets: TicketRow[];
   comments: CommentRow[];
   users: ProfileRow[];
@@ -87,6 +101,14 @@ type ActionModalState =
   | {
       mode: "reject_novel";
       novel: NovelRow;
+    }
+  | {
+      mode: "reject_chapter";
+      chapter: ChapterRow;
+    }
+  | {
+      mode: "delete_chapter";
+      chapter: ChapterRow;
     }
   | {
       mode: "delete_novel";
@@ -103,15 +125,18 @@ export default function AdminDashboardPage() {
   const [authChecking, setAuthChecking] = useState(true);
 
   const [activeTab, setActiveTab] = useState<
-    "novels" | "tickets" | "comments" | "users"
+    "novels" | "chapters" | "tickets" | "comments" | "users"
   >("novels");
 
   const [novels, setNovels] = useState<NovelRow[]>([]);
+  const [chapters, setChapters] = useState<ChapterRow[]>([]);
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [users, setUsers] = useState<ProfileRow[]>([]);
 
   const [novelFilter, setNovelFilter] = useState<"all" | ApprovalStatus>("pending");
+  const [chapterFilter, setChapterFilter] =
+    useState<"all" | ApprovalStatus>("pending");
   const [searchQuery, setSearchQuery] = useState("");
   const [loadingData, setLoadingData] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -160,6 +185,7 @@ export default function AdminDashboardPage() {
     try {
       const data = await requestAdminApi<AdminDashboardData>();
       setNovels(data.novels);
+      setChapters(data.chapters);
       setTickets(data.tickets);
       setComments(data.comments);
       setUsers(data.users);
@@ -211,6 +237,31 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleApproveChapter = async (chapter: ChapterRow) => {
+    setFeedback(null);
+    setBusyId(chapter.id);
+
+    try {
+      await requestAdminApi({
+        action: "approve_chapter",
+        chapterId: chapter.id,
+      });
+
+      setFeedback({
+        type: "success",
+        text: `อนุมัติตอนที่ ${chapter.chapter_number} เรียบร้อยแล้ว`,
+      });
+      await fetchAllAdminData();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "อนุมัติตอนไม่สำเร็จ",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   // ยืนยันการไม่อนุมัติ / ลบนิยาย / ลบคอมเมนต์ พร้อมเหตุผล
   const handleConfirmActionWithNote = async (
     e: React.FormEvent<HTMLFormElement>
@@ -232,7 +283,10 @@ export default function AdminDashboardPage() {
       actionModal.mode === "reject_novel" ||
       actionModal.mode === "delete_novel"
         ? actionModal.novel.id
-        : actionModal.comment.id;
+        : actionModal.mode === "reject_chapter" ||
+            actionModal.mode === "delete_chapter"
+          ? actionModal.chapter.id
+          : actionModal.comment.id;
     setBusyId(targetId);
 
     try {
@@ -245,6 +299,26 @@ export default function AdminDashboardPage() {
         setFeedback({
           type: "success",
           text: `ปฏิเสธเรื่อง "${actionModal.novel.title}" และส่งเหตุผลให้นักเขียนแล้ว`,
+        });
+      } else if (actionModal.mode === "reject_chapter") {
+        await requestAdminApi({
+          action: "reject_chapter",
+          chapterId: actionModal.chapter.id,
+          note: trimmedNote,
+        });
+        setFeedback({
+          type: "success",
+          text: `ไม่อนุมัติตอนที่ ${actionModal.chapter.chapter_number} และแจ้งเหตุผลให้เจ้าของเรื่องแล้ว`,
+        });
+      } else if (actionModal.mode === "delete_chapter") {
+        await requestAdminApi({
+          action: "delete_chapter",
+          chapterId: actionModal.chapter.id,
+          note: trimmedNote,
+        });
+        setFeedback({
+          type: "success",
+          text: `ลบตอนที่ ${actionModal.chapter.chapter_number} และแจ้งเจ้าของเรื่องแล้ว`,
         });
       } else if (actionModal.mode === "delete_novel") {
         await requestAdminApi({
@@ -292,6 +366,9 @@ export default function AdminDashboardPage() {
   const pendingNovelsCount = novels.filter(
     (n) => n.approval_status === "pending"
   ).length;
+  const pendingChaptersCount = chapters.filter(
+    (chapter) => chapter.approval_status === "pending"
+  ).length;
   const pendingTicketsCount = tickets.filter(
     (t) => t.status === "pending"
   ).length;
@@ -304,6 +381,20 @@ export default function AdminDashboardPage() {
       !q ||
       n.title.toLowerCase().includes(q) ||
       (n.providers?.name || "").toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
+
+  const filteredChapters = chapters.filter((chapter) => {
+    const matchStatus =
+      chapterFilter === "all" ||
+      chapter.approval_status === chapterFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      (chapter.novels?.title || "").toLowerCase().includes(q) ||
+      `ตอนที่ ${chapter.chapter_number} ${chapter.title || ""}`
+        .toLowerCase()
+        .includes(q);
     return matchStatus && matchQuery;
   });
 
@@ -384,11 +475,17 @@ export default function AdminDashboardPage() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* สรุปตัวเลขสำคัญ */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5">
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
             <p className="text-xs text-gray-400">นิยายรออนุมัติ</p>
             <p className="text-2xl font-extrabold text-[#f97316] mt-1">
               {pendingNovelsCount}
+            </p>
+          </div>
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">ตอนรออนุมัติ</p>
+            <p className="text-2xl font-extrabold text-amber-400 mt-1">
+              {pendingChaptersCount}
             </p>
           </div>
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
@@ -450,6 +547,19 @@ export default function AdminDashboardPage() {
 
             <button
               type="button"
+              onClick={() => setActiveTab("chapters")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                activeTab === "chapters"
+                  ? "bg-[#f97316] text-white"
+                  : "bg-[#27303f] text-gray-300 hover:text-white"
+              }`}
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>อนุมัติ / จัดการตอน ({pendingChaptersCount})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab("tickets")}
               className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
                 activeTab === "tickets"
@@ -494,7 +604,7 @@ export default function AdminDashboardPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ค้นหาชื่อเรื่อง / สมาชิก..."
+              placeholder="ค้นหาชื่อเรื่อง / ตอน / สมาชิก..."
               className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#14181f] border border-gray-600 text-xs sm:text-sm text-white outline-none focus:border-[#f97316]"
             />
           </div>
@@ -632,6 +742,134 @@ export default function AdminDashboardPage() {
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>ลบนิยาย</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {activeTab === "chapters" && (
+              <section className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { key: "pending", label: "รออนุมัติ (pending)" },
+                      { key: "approved", label: "อนุมัติแล้ว (approved)" },
+                      { key: "rejected", label: "ไม่อนุมัติ (rejected)" },
+                      { key: "all", label: "ทั้งหมด" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setChapterFilter(item.key)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        chapterFilter === item.key
+                          ? "bg-orange-500/20 border-[#f97316] text-[#f97316]"
+                          : "bg-[#1e2530] border-gray-700 text-gray-300 hover:text-white"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {filteredChapters.length === 0 ? (
+                  <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-8 text-center text-sm text-gray-400">
+                    ไม่พบรายการตอนในหมวดนี้
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredChapters.map((chapter) => (
+                      <div
+                        key={chapter.id}
+                        className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                                chapter.approval_status === "approved"
+                                  ? "bg-green-950 text-green-300 border border-green-700"
+                                  : chapter.approval_status === "rejected"
+                                    ? "bg-red-950 text-red-300 border border-red-700"
+                                    : "bg-amber-950 text-amber-300 border border-amber-700"
+                              }`}
+                            >
+                              {chapter.approval_status}
+                            </span>
+                            <h2 className="text-base font-bold text-white">
+                              ตอนที่ {chapter.chapter_number}
+                              {chapter.title ? ` - ${chapter.title}` : ""}
+                            </h2>
+                          </div>
+                          <p className="text-xs text-gray-300">
+                            เรื่อง:{" "}
+                            <span className="font-semibold text-[#FFEBCD]">
+                              {chapter.novels?.title || "ไม่พบชื่อเรื่อง"}
+                            </span>{" "}
+                            • ส่งเมื่อ{" "}
+                            {new Date(chapter.published_at).toLocaleString("th-TH")}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Link
+                            href={`/Novels/${chapter.novel_id}/Chapters/${chapter.chapter_number}?preview=1`}
+                            target="_blank"
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>ดูตอน</span>
+                          </Link>
+
+                          {chapter.approval_status !== "approved" && (
+                            <button
+                              type="button"
+                              disabled={busyId === chapter.id}
+                              onClick={() => handleApproveChapter(chapter)}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>อนุมัติ</span>
+                            </button>
+                          )}
+
+                          {chapter.approval_status !== "rejected" && (
+                            <button
+                              type="button"
+                              disabled={busyId === chapter.id}
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({
+                                  mode: "reject_chapter",
+                                  chapter,
+                                });
+                              }}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>ไม่อนุมัติ</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busyId === chapter.id}
+                            onClick={() => {
+                              setReasonNote("");
+                              setActionModal({
+                                mode: "delete_chapter",
+                                chapter,
+                              });
+                            }}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>ลบตอน</span>
                           </button>
                         </div>
                       </div>
@@ -792,6 +1030,10 @@ export default function AdminDashboardPage() {
             <h2 className="text-base font-bold text-[#f97316]">
               {actionModal.mode === "reject_novel" &&
                 `ไม่อนุมัติเรื่อง: ${actionModal.novel.title}`}
+              {actionModal.mode === "reject_chapter" &&
+                `ไม่อนุมัติตอนที่ ${actionModal.chapter.chapter_number}`}
+              {actionModal.mode === "delete_chapter" &&
+                `ยืนยันลบตอนที่ ${actionModal.chapter.chapter_number}`}
               {actionModal.mode === "delete_novel" &&
                 `ยืนยันลบนิยายเรื่อง: ${actionModal.novel.title}`}
               {actionModal.mode === "delete_comment" &&

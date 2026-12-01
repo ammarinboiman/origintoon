@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Bell, Search, User, LogOut, Mail, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
+import AdminReturnLink from "@/components/AdminReturnLink";
 
 interface NavbarProps {
   onSearchClick?: () => void;
@@ -176,6 +177,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
               <span className="hidden sm:inline">ค้นหา</span>
             </button>
           )}
+          <AdminReturnLink />
 
           {user ? (
             <>

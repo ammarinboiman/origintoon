@@ -45,8 +45,10 @@ function isSafeUrl(url: string | null): url is string {
 
 function ProfilePageContent({
   requestedUserId,
+  novelCreated,
 }: {
   requestedUserId: string | null;
+  novelCreated: boolean;
 }) {
   const router = useRouter();
 
@@ -177,7 +179,8 @@ function ProfilePageContent({
           const { data: chapterRows, error: chaptersError } = await supabase
             .from("chapters")
             .select("novel_id")
-            .in("novel_id", novelIds);
+            .in("novel_id", novelIds)
+            .eq("approval_status", "approved");
 
           if (chaptersError) {
             console.error("Unable to load chapters count:", chaptersError);
@@ -283,6 +286,14 @@ function ProfilePageContent({
       </header>
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5">
+        {novelCreated && isOwnProfile && (
+          <div
+            role="status"
+            className="mb-4 rounded-lg border border-emerald-700 bg-emerald-950/60 px-4 py-3 text-sm text-emerald-200"
+          >
+            ส่งนิยายสำเร็จแล้ว ตอนนี้นิยายกำลังรอแอดมินตรวจสอบและอนุมัติ
+          </div>
+        )}
         {feedback && (
           <div className="mb-4 rounded-lg bg-[#303a46] border border-gray-600 px-4 py-3 text-sm text-amber-300">
             {feedback}
@@ -535,11 +546,13 @@ function ProfilePageContent({
 function ProfilePageWithSearchParams() {
   const searchParams = useSearchParams();
   const requestedUserId = searchParams.get("userId")?.trim() || null;
+  const novelCreated = searchParams.get("novelCreated") === "1";
 
   return (
     <ProfilePageContent
       key={requestedUserId ?? "own-profile"}
       requestedUserId={requestedUserId}
+      novelCreated={novelCreated}
     />
   );
 }

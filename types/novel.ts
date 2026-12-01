@@ -48,6 +48,7 @@ export interface Chapter {
   chapter_number: number;         // numeric → number
   title: string | null;
   content: string;
+  approval_status: ApprovalStatus;
   views: number;
   published_at: string;
 }

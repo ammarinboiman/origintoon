@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import type { Chapter } from "@/types/novel";
 
 const CHAPTER_SELECT =
-  "id, novel_id, chapter_number, title, content, views, published_at";
+  "id, novel_id, chapter_number, title, content, approval_status, views, published_at";
 
 function ManageChaptersPageContent() {
   const { id: novelId } = useParams<{ id: string }>();
@@ -20,6 +20,7 @@ function ManageChaptersPageContent() {
   const [content, setContent] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [canManageChapters, setCanManageChapters] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -39,6 +40,19 @@ function ManageChaptersPageContent() {
         `/Login?next=${encodeURIComponent(`/Novels/${novelId}/Manage`)}`
       );
       throw new Error("กรุณาเข้าสู่ระบบเพื่อจัดการตอน");
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError) throw profileError;
+    if (profile?.role === "admin") {
+      throw new Error(
+        "บัญชีแอดมินไม่สามารถสร้างหรือแก้ไขตอนได้ กรุณาจัดการผ่านหน้าแอดมิน"
+      );
     }
 
     const { data: novel, error: novelError } = await supabase
@@ -90,6 +104,7 @@ function ManageChaptersPageContent() {
         if (result && !cancelled) {
           setNovelTitle(result.title);
           setChapters(result.chapters);
+          setCanManageChapters(true);
           setChapterNumber(
             String(
               result.chapters.reduce(
@@ -174,10 +189,16 @@ function ManageChaptersPageContent() {
 
     setSaving(true);
     try {
+      const editedChapter = editingId
+        ? chapters.find((chapter) => chapter.id === editingId)
+        : undefined;
+      const remainsApproved = editedChapter?.approval_status === "approved";
       const chapterValues = {
         chapter_number: parsedChapterNumber,
         title: title.trim() || null,
         content,
+        approval_status: remainsApproved ? "approved" as const : "pending" as const,
+        published_at: new Date().toISOString(),
       };
 
       const result = editingId
@@ -194,7 +215,6 @@ function ManageChaptersPageContent() {
               novel_id: novelId,
               ...chapterValues,
               views: 0,
-              published_at: new Date().toISOString(),
             })
             .select(CHAPTER_SELECT)
             .single();
@@ -209,7 +229,11 @@ function ManageChaptersPageContent() {
       ].sort((a, b) => a.chapter_number - b.chapter_number);
       setChapters(updatedChapters);
       setSuccessMessage(
-        editingId ? "บันทึกการแก้ไขตอนแล้ว" : "เพิ่มตอนใหม่เรียบร้อยแล้ว"
+        editingId
+          ? remainsApproved
+            ? "บันทึกการแก้ไขตอนและเผยแพร่ทันทีแล้ว"
+            : "ส่งการแก้ไขตอนให้แอดมินตรวจสอบแล้ว"
+          : "ส่งตอนใหม่ให้แอดมินตรวจสอบแล้ว"
       );
       setEditingId(null);
       setTitle("");
@@ -235,6 +259,24 @@ function ManageChaptersPageContent() {
     return (
       <main className="min-h-screen bg-[#1c2128] text-gray-200 flex items-center justify-center">
         กำลังโหลดข้อมูลตอน...
+      </main>
+    );
+  }
+
+  if (!canManageChapters) {
+    return (
+      <main className="min-h-screen bg-[#1c2128] px-4 py-8 text-gray-100 sm:py-10">
+        <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-red-800/60 bg-[#252b33] p-6">
+          <p role="alert" className="text-sm text-red-200">
+            {errorMessage || "ไม่มีสิทธิ์จัดการตอนของนิยายเรื่องนี้"}
+          </p>
+          <Link
+            href={`/Novels/${novelId}`}
+            className="inline-flex rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-500"
+          >
+            กลับไปหน้าเรื่อง
+          </Link>
+        </div>
       </main>
     );
   }
@@ -373,23 +415,42 @@ function ManageChaptersPageContent() {
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-700 bg-[#252b33] p-4"
               >
                 <div className="min-w-0">
-                  <h3 className="font-semibold">
-                    ตอนที่ {chapter.chapter_number}
-                    {chapter.title ? ` - ${chapter.title}` : ""}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold">
+                      ตอนที่ {chapter.chapter_number}
+                      {chapter.title ? ` - ${chapter.title}` : ""}
+                    </h3>
+                    <span
+                      className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                        chapter.approval_status === "approved"
+                          ? "border-green-700 bg-green-950 text-green-300"
+                          : chapter.approval_status === "rejected"
+                            ? "border-red-700 bg-red-950 text-red-300"
+                            : "border-amber-700 bg-amber-950 text-amber-300"
+                      }`}
+                    >
+                      {chapter.approval_status}
+                    </span>
+                  </div>
                   <p className="mt-1 text-xs text-gray-400">
-                    เผยแพร่ {new Date(chapter.published_at).toLocaleDateString("th-TH")}
+                    ส่งเมื่อ {new Date(chapter.published_at).toLocaleDateString("th-TH")}
                     {" · "}วิว {chapter.views}
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <Link
-                    href={`/Novels/${novelId}/Chapters/${chapter.chapter_number}`}
-                    target="_blank"
-                    className="rounded-md bg-gray-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-gray-500"
-                  >
-                    ดูตอน
-                  </Link>
+                  {chapter.approval_status === "approved" ? (
+                    <Link
+                      href={`/Novels/${novelId}/Chapters/${chapter.chapter_number}`}
+                      target="_blank"
+                      className="rounded-md bg-gray-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-gray-500"
+                    >
+                      ดูตอน
+                    </Link>
+                  ) : (
+                    <span className="px-3 py-1.5 text-xs text-gray-400">
+                      รออนุมัติก่อนเผยแพร่
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleEdit(chapter)}

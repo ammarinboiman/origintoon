@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import AdminReturnLink from "@/components/AdminReturnLink";
 
 export default function NavbarNoSearch() {
   return (
@@ -29,6 +30,7 @@ export default function NavbarNoSearch() {
             />
           </svg>
         </Link>
+        <AdminReturnLink />
       </div>
     </header>
   );
