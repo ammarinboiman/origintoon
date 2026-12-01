@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -14,71 +15,262 @@ interface ChapterData {
   views: number;
 }
 
+interface NovelHeaderData {
+  id: string;
+  title: string;
+  cover_url: string | null;
+  author: string | null;
+  synopsis: string | null;
+  status: string;
+  is_nsfw: boolean;
+}
+
 function ReadChapterPageContent() {
   const params = useParams<{ id: string; num: string }>();
   const novelId = params.id;
   const chapterNum = Number(params.num);
 
+  const [novel, setNovel] = useState<NovelHeaderData | null>(null);
   const [chapter, setChapter] = useState<ChapterData | null>(null);
+  const [previousChapterNumber, setPreviousChapterNumber] = useState<
+    number | null
+  >(null);
+  const [nextChapterNumber, setNextChapterNumber] = useState<number | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     const loadChapter = async () => {
-      if (!novelId || Number.isNaN(chapterNum)) {
-        setLoading(false);
-        return;
-      }
+      setLoading(true);
+      setLoadError(null);
 
-      const { data } = await supabase
-        .from("chapters")
-        .select("id, novel_id, chapter_number, title, content, views")
-        .eq("novel_id", novelId)
-        .eq("chapter_number", chapterNum)
-        .single();
+      try {
+        if (!novelId || !Number.isInteger(chapterNum) || chapterNum < 1) {
+          throw new Error("หมายเลขตอนที่ต้องการไม่ถูกต้อง");
+        }
 
-      if (data) {
-        setChapter(data);
+        const [novelResult, chapterResult] = await Promise.all([
+          supabase
+            .from("novels")
+            .select("id, title, cover_url, author, synopsis, status, is_nsfw")
+            .eq("id", novelId)
+            .maybeSingle(),
+          supabase
+            .from("chapters")
+            .select("id, novel_id, chapter_number, title, content, views")
+            .eq("novel_id", novelId)
+            .eq("chapter_number", chapterNum)
+            .maybeSingle(),
+        ]);
+
+        if (novelResult.error) throw novelResult.error;
+        if (chapterResult.error) throw chapterResult.error;
+        if (!novelResult.data || !chapterResult.data) {
+          throw new Error("ไม่พบตอนที่ต้องการอ่าน");
+        }
+
+        const [previousResult, nextResult] = await Promise.all([
+          supabase
+            .from("chapters")
+            .select("chapter_number")
+            .eq("novel_id", novelId)
+            .lt("chapter_number", chapterNum)
+            .order("chapter_number", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+          supabase
+            .from("chapters")
+            .select("chapter_number")
+            .eq("novel_id", novelId)
+            .gt("chapter_number", chapterNum)
+            .order("chapter_number", { ascending: true })
+            .limit(1)
+            .maybeSingle(),
+        ]);
+
+        if (previousResult.error) throw previousResult.error;
+        if (nextResult.error) throw nextResult.error;
+        if (cancelled) return;
+
+        setNovel(novelResult.data);
+        setChapter(chapterResult.data);
+        setPreviousChapterNumber(
+          previousResult.data?.chapter_number ?? null
+        );
+        setNextChapterNumber(nextResult.data?.chapter_number ?? null);
 
         const {
           data: { user },
         } = await supabase.auth.getUser();
 
-        if (user) {
+        if (user && !cancelled) {
           await supabase.from("reading_history").upsert({
             user_id: user.id,
             novel_id: novelId,
-            last_chapter_id: data.id,
+            last_chapter_id: chapterResult.data.id,
             updated_at: new Date().toISOString(),
           });
         }
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(
+            error instanceof Error ? error.message : "โหลดข้อมูลตอนไม่สำเร็จ"
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      setLoading(false);
     };
 
-    loadChapter();
+    void loadChapter();
+    return () => {
+      cancelled = true;
+    };
   }, [novelId, chapterNum]);
 
-  if (loading) return <div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>;
-  if (!chapter) return <div className="p-8 text-center">ไม่พบตอนที่ต้องการอ่าน</div>;
+  if (loading) {
+    return <div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>;
+  }
+  if (!chapter || !novel) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-10 text-center text-gray-300">
+        {loadError || "ไม่พบตอนที่ต้องการอ่าน"}
+      </div>
+    );
+  }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10 space-y-6">
-      <div className="flex items-center justify-between border-b pb-4">
-        <div>
-          <Link href={`/Novels/${novelId}`} className="text-sm text-blue-600 hover:underline">
-            ← กลับหน้าหลักของเรื่อง
-          </Link>
-          <h1 className="mt-1 text-2xl font-bold">
-            ตอนที่ {chapter.chapter_number} {chapter.title ? `- ${chapter.title}` : ""}
-          </h1>
-        </div>
-        <span className="text-xs text-gray-500">วิว {chapter.views}</span>
-      </div>
+    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:py-10">
+      <section className="relative isolate overflow-hidden rounded-2xl border border-white/10 bg-[#111419] shadow-2xl">
+        {novel.cover_url && (
+          <Image
+            src={novel.cover_url}
+            alt=""
+            fill
+            unoptimized
+            sizes="(max-width: 640px) 100vw, 960px"
+            aria-hidden="true"
+            className="object-cover opacity-25 blur-2xl scale-110"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#111419]/95 via-[#111419]/80 to-[#111419]/55" />
 
-      <article className="whitespace-pre-line text-base leading-8">
-        {chapter.content}
-      </article>
+        <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:gap-8 sm:p-8">
+          <div className="relative mx-auto aspect-[3/4] w-36 shrink-0 overflow-hidden rounded-xl bg-[#252a31] shadow-2xl ring-1 ring-white/20 sm:mx-0 sm:w-48">
+            {novel.cover_url ? (
+              <Image
+                src={novel.cover_url}
+                alt={`ปกเรื่อง ${novel.title}`}
+                fill
+                unoptimized
+                sizes="(max-width: 640px) 144px, 192px"
+                className="object-cover"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center px-3 text-center text-sm text-gray-400">
+                ไม่มีรูปปก
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 text-center sm:text-left">
+            <Link
+              href={`/Novels/${novel.id}`}
+              className="text-sm font-medium text-orange-300 hover:text-orange-200 hover:underline"
+            >
+              ← กลับหน้าหลักของเรื่อง
+            </Link>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+              <span className="rounded-full border border-white/20 bg-black/30 px-3 py-1 text-xs text-gray-200">
+                {novel.status}
+              </span>
+              {novel.is_nsfw && (
+                <span className="rounded-full border border-rose-400/40 bg-rose-950/60 px-3 py-1 text-xs text-rose-200">
+                  18+
+                </span>
+              )}
+            </div>
+            <h1 className="mt-3 text-2xl font-extrabold leading-tight text-white sm:text-3xl">
+              {novel.title}
+            </h1>
+            {novel.author && (
+              <p className="mt-2 text-sm text-gray-300">
+                ผู้แต่ง: {novel.author}
+              </p>
+            )}
+            {novel.synopsis && (
+              <p className="mt-3 line-clamp-3 max-w-2xl text-sm leading-6 text-gray-300">
+                {novel.synopsis}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-3xl rounded-2xl border border-gray-700/70 bg-[#222830] px-5 py-6 shadow-lg sm:px-10 sm:py-9">
+        <div className="mb-6 flex items-start justify-between gap-4 border-b border-gray-600/70 pb-4">
+          <h2 className="text-xl font-bold leading-snug text-white sm:text-2xl">
+            ตอนที่ {chapter.chapter_number}
+            {chapter.title ? ` - ${chapter.title}` : ""}
+          </h2>
+          <span className="shrink-0 rounded-full bg-white/5 px-3 py-1 text-xs text-gray-400">
+            วิว {chapter.views}
+          </span>
+        </div>
+        <article className="whitespace-pre-line break-words text-base leading-8 text-gray-100 sm:text-lg sm:leading-9">
+          {chapter.content}
+        </article>
+      </section>
+
+      <nav
+        aria-label="นำทางระหว่างตอน"
+        className="mx-auto flex max-w-3xl items-center justify-between gap-3"
+      >
+        {previousChapterNumber ? (
+          <Link
+            href={`/Novels/${novelId}/Chapters/${previousChapterNumber}`}
+            className="flex min-h-11 flex-1 items-center justify-center rounded-xl border border-gray-600 bg-[#252b33] px-4 py-3 text-sm font-semibold text-gray-100 transition hover:border-orange-400 hover:bg-[#303741] sm:flex-none"
+          >
+            ← ตอนก่อนหน้า
+          </Link>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="min-h-11 flex-1 cursor-not-allowed rounded-xl border border-gray-700 bg-[#1b2026] px-4 py-3 text-sm font-semibold text-gray-600 sm:flex-none"
+          >
+            ← ตอนก่อนหน้า
+          </button>
+        )}
+
+        <Link
+          href={`/Novels/${novelId}`}
+          className="hidden px-3 py-2 text-sm text-gray-400 transition hover:text-white sm:block"
+        >
+          สารบัญตอน
+        </Link>
+
+        {nextChapterNumber ? (
+          <Link
+            href={`/Novels/${novelId}/Chapters/${nextChapterNumber}`}
+            className="flex min-h-11 flex-1 items-center justify-center rounded-xl bg-orange-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-orange-500 sm:flex-none"
+          >
+            ตอนถัดไป →
+          </Link>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="min-h-11 flex-1 cursor-not-allowed rounded-xl bg-orange-950/60 px-4 py-3 text-sm font-bold text-orange-900 sm:flex-none"
+          >
+            ตอนถัดไป →
+          </button>
+        )}
+      </nav>
     </main>
   );
 }

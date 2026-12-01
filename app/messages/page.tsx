@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Bell, CheckCircle2, Clock, XCircle } from "lucide-react";
+import Navbar from "@/components/Navbar";
 import { supabase } from "@/lib/supabase";
 
 interface AdminNoticeTicket {
@@ -41,51 +42,74 @@ function StatusBadge({ status }: { status: AdminNoticeTicket["status"] }) {
   );
 }
 
-export default function AdminOneWayMessagesBox() {
+export default function MessagesPage() {
+  return (
+    <div className="flex min-h-screen flex-col bg-[#1e2227] text-[#ededed]">
+      <Navbar />
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <AdminOneWayMessagesBox />
+      </main>
+    </div>
+  );
+}
+
+function AdminOneWayMessagesBox() {
   const [notices, setNotices] = useState<AdminNoticeTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let requestInProgress = false;
 
-    const loadNotices = async () => {
-      setLoading(true);
-      setError(null);
+    const loadNotices = async (initialLoad = false) => {
+      if (requestInProgress) return;
+      requestInProgress = true;
+      if (initialLoad) setLoading(true);
 
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
 
-      if (userError || !user) {
-        if (!cancelled) {
-          setError("กรุณาเข้าสู่ระบบเพื่อดูข้อความแจ้งเตือน");
-          setLoading(false);
+        if (userError || !user) {
+          if (userError) console.error("Failed to load current user:", userError);
+          if (!cancelled) {
+            setError("กรุณาเข้าสู่ระบบเพื่อดูข้อความแจ้งเตือน");
+          }
+          return;
         }
-        return;
+
+        const { data, error: fetchError } = await supabase
+          .from("tickets")
+          .select("id, type, title, admin_note, status, updated_at, created_at")
+          .eq("user_id", user.id)
+          .order("updated_at", { ascending: false });
+
+        if (cancelled) return;
+
+        if (fetchError) {
+          console.error("Failed to load message notifications:", fetchError);
+          setError("ไม่สามารถโหลดข้อความแจ้งเตือนได้");
+        } else {
+          setNotices((data as AdminNoticeTicket[]) || []);
+          setError(null);
+        }
+      } catch (loadError) {
+        console.error("Failed to load message notifications:", loadError);
+        if (!cancelled) setError("ไม่สามารถโหลดข้อความแจ้งเตือนได้");
+      } finally {
+        requestInProgress = false;
+        if (initialLoad && !cancelled) setLoading(false);
       }
-
-      const { data, error: fetchError } = await supabase
-        .from("tickets")
-        .select("id, type, title, admin_note, status, updated_at, created_at")
-        .eq("user_id", user.id)
-        .order("updated_at", { ascending: false });
-
-      if (cancelled) return;
-
-      if (fetchError) {
-        setError("ไม่สามารถโหลดข้อความแจ้งเตือนได้");
-      } else {
-        setNotices((data as AdminNoticeTicket[]) || []);
-      }
-
-      setLoading(false);
     };
 
-    loadNotices();
+    void loadNotices(true);
+    const intervalId = window.setInterval(() => void loadNotices(), 30_000);
     return () => {
       cancelled = true;
+      window.clearInterval(intervalId);
     };
   }, []);
 

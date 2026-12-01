@@ -1,26 +1,123 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Search, User, LogOut, Mail } from "lucide-react";
+import { Bell, Search, User, LogOut, Mail, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 
 interface NavbarProps {
-  onSearchClick: () => void;
+  onSearchClick?: () => void;
 }
 
 export default function Navbar({ onSearchClick }: NavbarProps) {
   const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [showMessageToast, setShowMessageToast] = useState(false);
+  const previousUnreadCount = useRef(0);
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data }) => setUser(data.user));
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => setUser(session?.user ?? null)
-    );
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      if (!nextUser) {
+        setUnreadMessages(0);
+        setShowMessageToast(false);
+        previousUnreadCount.current = 0;
+      }
+    });
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId) {
+      previousUnreadCount.current = 0;
+      return;
+    }
+
+    previousUnreadCount.current = 0;
+    let cancelled = false;
+    const seenKey = `origintoon:messages:last-seen:${userId}`;
+
+    const checkMessages = async () => {
+      const { data, error } = await supabase
+        .from("tickets")
+        .select("id, status, admin_note, updated_at, created_at")
+        .eq("user_id", userId);
+
+      if (cancelled) return;
+      if (error) {
+        console.error("Failed to check message notifications:", error);
+        return;
+      }
+
+      const replies = (data ?? []).filter(
+        (ticket) => ticket.status !== "pending" || Boolean(ticket.admin_note?.trim())
+      );
+      const latestReplyTime = replies.reduce(
+        (latest, ticket) =>
+          Math.max(
+            latest,
+            Date.parse(ticket.updated_at || ticket.created_at) || 0
+          ),
+        0
+      );
+
+      if (window.location.pathname === "/messages") {
+        try {
+          localStorage.setItem(
+            seenKey,
+            String(Math.max(Date.now(), latestReplyTime))
+          );
+        } catch (storageError) {
+          console.error("Unable to save message read state:", storageError);
+        }
+        previousUnreadCount.current = 0;
+        setUnreadMessages(0);
+        setShowMessageToast(false);
+        return;
+      }
+
+      let lastSeenTime: number;
+      try {
+        const savedTime = localStorage.getItem(seenKey);
+        if (savedTime === null) {
+          lastSeenTime = Date.now();
+          localStorage.setItem(seenKey, String(lastSeenTime));
+        } else {
+          lastSeenTime = Number(savedTime);
+          if (!Number.isFinite(lastSeenTime)) lastSeenTime = 0;
+        }
+      } catch (storageError) {
+        console.error("Unable to read message read state:", storageError);
+        lastSeenTime = Date.now();
+      }
+
+      const unreadCount = replies.filter(
+        (ticket) =>
+          (Date.parse(ticket.updated_at || ticket.created_at) || 0) >
+          lastSeenTime
+      ).length;
+
+      if (unreadCount > previousUnreadCount.current) {
+        setShowMessageToast(true);
+      }
+      previousUnreadCount.current = unreadCount;
+      setUnreadMessages(unreadCount);
+    };
+
+    void checkMessages();
+    const intervalId = window.setInterval(() => void checkMessages(), 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [user?.id]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -54,20 +151,31 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
           {user && (
             <Link
               href="/messages"
-              aria-label="กล่องจดหมาย"
-              className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
+              aria-label={`กล่องข้อความ${unreadMessages ? ` มีข้อความใหม่ ${unreadMessages} รายการ` : ""}`}
+              className="relative flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
+              onClick={() => setShowMessageToast(false)}
             >
               <Mail className="w-4 h-4" />
               <span className="hidden sm:inline">ข้อความ</span>
+              {unreadMessages > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-[#1e2227]"
+                >
+                  {unreadMessages > 99 ? "99+" : unreadMessages}
+                </span>
+              )}
             </Link>
           )}
-          <button
-            onClick={onSearchClick}
-            className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
-          >
-            <Search className="w-4 h-4" />
-            <span className="hidden sm:inline">ค้นหา</span>
-          </button>
+          {onSearchClick && (
+            <button
+              onClick={onSearchClick}
+              className="flex items-center gap-2 text-xs sm:text-sm text-gray-200 hover:text-white p-2 rounded-md"
+            >
+              <Search className="w-4 h-4" />
+              <span className="hidden sm:inline">ค้นหา</span>
+            </button>
+          )}
 
           {user ? (
             <>
@@ -98,6 +206,33 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
           )}
         </div>
       </div>
+      {showMessageToast && unreadMessages > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-4 top-[4.5rem] z-[60] flex max-w-sm items-center gap-3 rounded-xl border border-orange-400/30 bg-[#242930] p-3 shadow-2xl shadow-black/40"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange-500/15 text-orange-300">
+            <Bell className="h-4 w-4" />
+          </span>
+          <Link
+            href="/messages"
+            className="min-w-0 flex-1 text-sm text-white hover:text-orange-200"
+            onClick={() => setShowMessageToast(false)}
+          >
+            มีข้อความใหม่ {unreadMessages} รายการ
+            <span className="block text-xs text-gray-400">กดเพื่อเปิดกล่องข้อความ</span>
+          </Link>
+          <button
+            type="button"
+            aria-label="ปิดการแจ้งเตือน"
+            onClick={() => setShowMessageToast(false)}
+            className="rounded-md p-1 text-gray-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </header>
   );
 }
