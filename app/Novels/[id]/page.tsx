@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { STATUS_LABEL, type NovelStatus } from "@/types/novel";
-import { reportViewCounterError } from "@/lib/viewCounterErrors";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
@@ -59,6 +58,28 @@ function formatDate(date: string) {
     month: "short",
     year: "numeric",
   });
+}
+
+function formatViewCounterError(error: {
+  code?: string;
+  message?: string;
+  details?: string | null;
+  hint?: string | null;
+}) {
+  console.error(
+    `Record novel view failed: code=${error.code ?? "UNKNOWN"}; ` +
+      `message=${error.message ?? "No error message returned"}; ` +
+      `details=${error.details ?? "none"}; hint=${error.hint ?? "none"}`
+  );
+
+  if (error.code === "PGRST202" || error.code === "42883") {
+    return "ไม่พบฟังก์ชันนับยอดวิวในฐานข้อมูล โปรดรัน SQL migration กับโปรเจกต์ Supabase นี้";
+  }
+  if (error.code === "42501") {
+    return "ไม่มีสิทธิ์เรียกฟังก์ชันนับยอดวิว โปรดตรวจสอบสิทธิ์ EXECUTE ใน SQL migration";
+  }
+
+  return `บันทึกยอดเข้าชมไม่สำเร็จ: ${error.message ?? "กรุณาตรวจสอบ RPC ในฐานข้อมูล"}`;
 }
 
 function NovelDetailContent() {
@@ -131,9 +152,7 @@ function NovelDetailContent() {
 
             if (cancelled) return;
             if (viewCountError) {
-              setViewError(
-                reportViewCounterError("Record novel view", viewCountError)
-              );
+              setViewError(formatViewCounterError(viewCountError));
               return;
             }
             if (

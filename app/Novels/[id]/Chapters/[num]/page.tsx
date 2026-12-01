@@ -5,7 +5,6 @@ import Link from "next/link";
 import Image from "next/image";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { reportViewCounterError } from "@/lib/viewCounterErrors";
 
 interface ChapterData {
   id: string;
@@ -139,12 +138,6 @@ function ReadChapterPageContent() {
               );
 
               if (cancelled) return;
-              if (viewCountError) {
-                setViewError(
-                  reportViewCounterError("Record chapter view", viewCountError)
-                );
-                return;
-              }
               if (!isViewCounterResult(data)) {
                 console.error("Chapter view counter returned invalid values");
                 setViewError("ไม่สามารถบันทึกยอดเข้าชมได้");
