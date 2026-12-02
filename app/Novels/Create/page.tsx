@@ -65,12 +65,9 @@ export default function CreateNovelPage() {
   const [coverUrl, setCoverUrl] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [title, setTitle] = useState("");
-  const [alternativeTitles, setAlternativeTitles] = useState("");
   const [author, setAuthor] = useState("");
   const [providerId, setProviderId] = useState("");
-  const [status, setStatus] = useState<"ongoing" | "completed" | "dropped">(
-    "ongoing"
-  );
+  const [status, setStatus] = useState<"ongoing" | "completed">("ongoing");
   const [synopsis, setSynopsis] = useState("");
   const [isNsfw, setIsNsfw] = useState(false);
 
@@ -192,18 +189,13 @@ export default function CreateNovelPage() {
 
     setSubmitting(true);
 
-    const altArray = alternativeTitles
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
-
     // บังคับ approval_status = "pending" เสมอ
     const { data: createdNovel, error: novelError } = await supabase
       .from("novels")
       .insert({
         provider_id: validProvider.id,
         title: title.trim(),
-        alternative_titles: altArray,
+        alternative_titles: [],
         synopsis: synopsis.trim() || null,
         cover_url: coverUrl.trim() || null,
         author: author.trim() || null,
@@ -237,7 +229,6 @@ export default function CreateNovelPage() {
       setCoverUrl("");
       setPreviewUrl(null);
       setTitle("");
-      setAlternativeTitles("");
       setAuthor("");
       setProviderId(providers[0]?.id ?? "");
       setStatus("ongoing");
@@ -345,20 +336,6 @@ export default function CreateNovelPage() {
             />
           </div>
 
-          {/* ชื่อเรื่องรอง */}
-          <div>
-            <label className="block text-sm font-bold mb-1">
-              ชื่อเรื่องรอง (คั่นด้วยจุลภาค ,)
-            </label>
-            <input
-              type="text"
-              value={alternativeTitles}
-              onChange={(e) => setAlternativeTitles(e.target.value)}
-              placeholder="เช่น English Title, ชื่อญี่ปุ่น"
-              className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
           {/* ผู้แต่งต้นฉบับ & ค่ายแปล/นามปากกา */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -402,13 +379,12 @@ export default function CreateNovelPage() {
             <select
               value={status}
               onChange={(e) =>
-                setStatus(e.target.value as "ongoing" | "completed" | "dropped")
+                setStatus(e.target.value as "ongoing" | "completed")
               }
               className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
             >
               <option value="ongoing">กำลังดำเนินการ (ongoing)</option>
               <option value="completed">จบแล้ว (completed)</option>
-              <option value="dropped">ดรอป / หยุดแปล (dropped)</option>
             </select>
           </div>
 

@@ -67,17 +67,3 @@ export async function countPublishedNovels(status?: StatusFilter) {
   if (error) throw error;
   return count ?? 0;
 }
-
-// ชุดข้อมูลสำหรับ SearchModal (ค้นหาทุกเรื่องที่อนุมัติแล้ว ไม่ใช่แค่หน้าปัจจุบัน)
-export async function getSearchableNovels(limit = 500) {
-  const { data, error } = await supabase
-    .from("novels")
-    .select(NOVEL_SELECT)
-    .eq("approval_status", "approved")
-    .eq("chapters.approval_status", "approved")
-    .order("updated_at", { ascending: false })
-    .limit(limit);
-
-  if (error) throw error;
-  return normalize(data);
-}

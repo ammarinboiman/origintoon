@@ -22,6 +22,10 @@ interface NovelDetail {
   synopsis: string | null;
   cover_url: string | null;
   author: string | null;
+  provider:
+    | { name: string; owner_id: string }
+    | { name: string; owner_id: string }[]
+    | null;
   status: NovelStatus;
   is_nsfw: boolean;
 }
@@ -97,7 +101,9 @@ function NovelDetailContent() {
 
       const { data: novelData, error: novelError } = await supabase
         .from("novels")
-        .select("id, title, synopsis, cover_url, author, status, is_nsfw")
+        .select(
+          "id, title, synopsis, cover_url, author, provider:providers(name, owner_id), status, is_nsfw"
+        )
         .eq("id", novelId)
         .single();
 
@@ -167,6 +173,9 @@ function NovelDetailContent() {
   const firstChapter = chapters[0];
   const latestChapter = chapters[chapters.length - 1];
   const previewQuery = isAdminPreview ? "?preview=1" : "";
+  const provider = Array.isArray(novel.provider)
+    ? novel.provider[0]
+    : novel.provider;
 
   return (
     <main className="mx-auto max-w-6xl space-y-7 px-4 py-7 sm:px-6 sm:py-10">
@@ -208,10 +217,29 @@ function NovelDetailContent() {
             <h1 className="mt-4 text-2xl font-extrabold leading-tight text-white sm:text-3xl lg:text-4xl">
               {novel.title}
             </h1>
-            {novel.author && (
-              <p className="mt-2 text-sm text-gray-400">
-                ผู้แต่ง <span className="text-gray-200">{novel.author}</span>
-              </p>
+            {(novel.author || provider?.name) && (
+              <div className="mt-2 space-y-1 text-sm text-gray-400">
+                {novel.author && (
+                  <p>
+                    ผู้แต่ง <span className="text-gray-200">{novel.author}</span>
+                  </p>
+                )}
+                {provider?.name && (
+                  <p>
+                    ค่ายแปล / นามปากกา{" "}
+                    {provider.owner_id ? (
+                      <Link
+                        href={`/Profile?userId=${encodeURIComponent(provider.owner_id)}`}
+                        className="text-gray-200 underline decoration-transparent transition hover:text-orange-300 hover:decoration-current"
+                      >
+                        {provider.name}
+                      </Link>
+                    ) : (
+                      <span className="text-gray-200">{provider.name}</span>
+                    )}
+                  </p>
+                )}
+              </div>
             )}
 
             <div className="mt-5 flex flex-wrap gap-3 text-sm text-gray-300">

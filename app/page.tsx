@@ -19,10 +19,16 @@ const ITEMS_PER_PAGE = 18;
 const NEW_NOVELS_LIMIT = 8;
 const SEARCH_POOL_LIMIT = 200;
 
-type TabStatus = "ongoing" | "completed";
+type TabStatus = "all" | "ongoing" | "completed";
+
+const NOVEL_CATEGORIES: { status: TabStatus; label: string }[] = [
+  { status: "all", label: "ทั้งหมด" },
+  { status: "ongoing", label: STATUS_LABEL.ongoing },
+  { status: "completed", label: STATUS_LABEL.completed },
+];
 
 export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<TabStatus>("ongoing");
+  const [activeTab, setActiveTab] = useState<TabStatus>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
@@ -62,13 +68,14 @@ export default function HomePage() {
     let cancelled = false;
     setLoading(true);
 
+    const status = activeTab === "all" ? undefined : activeTab;
     Promise.all([
       getPublishedNovels({
-        status: activeTab,
+        status,
         limit: ITEMS_PER_PAGE,
         offset: (currentPage - 1) * ITEMS_PER_PAGE,
       }),
-      countPublishedNovels(activeTab),
+      countPublishedNovels(status),
     ])
       .then(([novelsData, count]) => {
         if (cancelled) return;
@@ -141,17 +148,18 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2">
-              {(["ongoing", "completed"] as const).map((tab) => (
+              {NOVEL_CATEGORIES.map((tab) => (
                 <button
-                  key={tab}
-                  onClick={() => handleTabChange(tab)}
+                  key={tab.status}
+                  onClick={() => handleTabChange(tab.status)}
+                  aria-pressed={activeTab === tab.status}
                   className={`px-4 py-1 text-xs font-medium rounded-md transition ${
-                    activeTab === tab
+                    activeTab === tab.status
                       ? "bg-[#0d6efd] text-white"
                       : "bg-transparent text-gray-300 border border-gray-500"
                   }`}
                 >
-                  {STATUS_LABEL[tab]}
+                  {tab.label}
                 </button>
               ))}
             </div>

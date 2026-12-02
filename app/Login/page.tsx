@@ -29,11 +29,25 @@ function getSafeNext(): string | null {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : null;
 }
 
+async function clearAdminSession() {
+  const response = await fetch("/api/admin/logout", { method: "POST" });
+  if (!response.ok) {
+    throw new Error("ไม่สามารถออกจากโหมดผู้ดูแลระบบได้ กรุณาลองใหม่");
+  }
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [notice] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("password_reset") ===
+      "success"
+      ? "เปลี่ยนรหัสผ่านสำเร็จแล้ว เข้าสู่ระบบด้วยรหัสผ่านใหม่ได้เลย"
+      : "";
+  });
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
@@ -83,6 +97,8 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      await clearAdminSession();
+
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
@@ -107,6 +123,8 @@ export default function LoginPage() {
     setGoogleLoading(true);
 
     try {
+      await clearAdminSession();
+
       const redirectTo =
         typeof window !== "undefined"
           ? `${window.location.origin}/Login`
@@ -230,6 +248,14 @@ export default function LoginPage() {
         </h1>
 
         <div className="w-full max-w-[320px] bg-[#c9c9c9] rounded-lg px-7 py-6 shadow-md mb-12">
+          {notice && (
+            <p
+              role="status"
+              className="mb-4 rounded border border-green-700 bg-green-100 p-2 text-xs text-green-800"
+            >
+              {notice}
+            </p>
+          )}
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <label

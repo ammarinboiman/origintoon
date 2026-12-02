@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
   const novelQuery = client
     .from("novels")
     .select(
-      "id, title, synopsis, cover_url, author, status, approval_status, is_nsfw"
+      "id, title, synopsis, cover_url, author, provider:providers(name, owner_id), status, approval_status, is_nsfw"
     )
     .eq("id", novelId)
     .maybeSingle();

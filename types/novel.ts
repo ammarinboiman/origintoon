@@ -98,24 +98,11 @@ export const STATUS_LABEL: Record<NovelStatus, string> = {
   dropped: 'พักเรื่อง',
 };
 
-export const APPROVAL_LABEL: Record<ApprovalStatus, string> = {
-  pending: 'รออนุมัติ',
-  approved: 'อนุมัติแล้ว',
-  rejected: 'ไม่อนุมัติ',
-};
-
-export const ROLE_LABEL: Record<UserRole, string> = {
-  reader: 'นักอ่าน',
-  translator: 'นักเขียน',
-  admin: 'แอดมิน',
-};
-
 // ===== Helper: แปลง Novel จาก DB → UI =====
 export function toDisplayNovel(novel: Novel) {
   return {
     ...novel,
     statusLabel: STATUS_LABEL[novel.status],
-    approvalLabel: APPROVAL_LABEL[novel.approval_status],
     providerName: novel.provider?.name ?? 'ไม่ทราบผู้เขียน',
   };
 }

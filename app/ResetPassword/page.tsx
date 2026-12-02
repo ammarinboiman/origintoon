@@ -2,11 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { KeyRound, Mail, ArrowLeft, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import Footer from "@/components/Footer";
 
 export default function ResetPasswordPage() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -93,11 +95,20 @@ export default function ResetPasswordPage() {
         password,
       });
       if (updateError) throw updateError;
-      setMessage(
-        "เปลี่ยนรหัสผ่านสำเร็จ คุณสามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้แล้ว"
-      );
       setPassword("");
       setConfirmPassword("");
+
+      const { error: signOutError } = await supabase.auth.signOut({
+        scope: "local",
+      });
+      if (signOutError) {
+        setError(
+          "เปลี่ยนรหัสผ่านสำเร็จแล้ว แต่ไม่สามารถออกจากเซสชันรีเซ็ตได้ กรุณาลองเข้าสู่ระบบใหม่"
+        );
+        return;
+      }
+
+      router.replace("/Login?password_reset=success");
     } catch (err) {
       setError(
         err instanceof Error

@@ -1,25 +1,5 @@
 import { supabase } from "./supabase";
-import type { Novel, Profile } from "@/types/novel";
-
-/** Fetch the signed-in user's profile, or null when there is no signed-in user/profile. */
-export async function getCurrentProfile(): Promise<Profile | null> {
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-
-  if (userError) throw userError;
-  if (!user) return null;
-
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (error) throw error;
-  return data as Profile | null;
-}
+import type { Profile } from "@/types/novel";
 
 /**
  * Ensure the authenticated user has a profile.
@@ -73,15 +53,4 @@ export async function ensureMyProfile(): Promise<Profile> {
   }
 
   return newProfile as Profile;
-}
-
-export async function getMyNovels(providerId: string) {
-  const { data, error } = await supabase
-    .from("novels")
-    .select("*, provider:providers(name)")
-    .eq("provider_id", providerId)
-    .order("updated_at", { ascending: false });
-
-  if (error) throw error;
-  return (data ?? []) as Novel[];
 }

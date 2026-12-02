@@ -21,6 +21,7 @@ interface SearchModalProps {
 }
 
 type SearchTab = "all" | "novels" | "users";
+const SEARCHABLE_STATUS_KEYS = ["ongoing", "completed"] as const;
 
 export default function SearchModal({
   novels,
@@ -188,9 +189,7 @@ export default function SearchModal({
           {/* Status Filters สำหรับนิยาย */}
           {showNovels && (
             <div className="flex flex-wrap gap-x-4 gap-y-2 mt-3">
-              {(
-                Object.keys(STATUS_LABEL) as Array<keyof typeof STATUS_LABEL>
-              ).map((statusKey) => (
+              {SEARCHABLE_STATUS_KEYS.map((statusKey) => (
                 <label
                   key={statusKey}
                   className="flex items-center gap-1.5
