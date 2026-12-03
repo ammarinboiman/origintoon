@@ -328,7 +328,7 @@ function ReadChapterPageContent() {
   const previewQuery = isAdminPreview ? "?preview=1" : "";
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:py-10">
+    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:py-10">
       <section className="relative isolate overflow-hidden rounded-2xl border border-white/10 bg-[#111419] shadow-2xl">
         {novel.cover_url && (
           <Image
