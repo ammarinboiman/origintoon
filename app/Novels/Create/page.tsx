@@ -353,23 +353,29 @@ export default function CreateNovelPage() {
 
             <div>
               <label className="block text-sm font-bold mb-1">
-                ค่ายแปล / นามปากกา
+                นามปากกา
               </label>
-              <select
-                value={providerId}
-                onChange={(e) => setProviderId(e.target.value)}
-                className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
-              >
-                {providers.length === 0 ? (
-                  <option value="">ไม่พบค่ายแปลของบัญชีนี้</option>
-                ) : (
-                  providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))
-                )}
-              </select>
+              {providers.length === 1 ? (
+                <p className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300">
+                  {providers[0].name}
+                </p>
+              ) : (
+                <select
+                  value={providerId}
+                  onChange={(e) => setProviderId(e.target.value)}
+                  className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
+                >
+                  {providers.length === 0 ? (
+                    <option value="">ไม่พบค่ายแปลของบัญชีนี้</option>
+                  ) : (
+                    providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              )}
             </div>
           </div>
 

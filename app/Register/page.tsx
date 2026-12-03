@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
+import { isPasswordValid } from "@/lib/passwordValidation";
 import Footer from "@/components/Footer";
 import { Eye, EyeOff } from "lucide-react";
 
@@ -18,10 +19,10 @@ export default function RegisterPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-  // ตัดอักขระภาษาไทยออกอัตโนมัติ (ช่วง ก-๛) เพื่อกันพิมพ์ภาษาไทยค้างในช่องรหัสผ่าน
-  const sanitized = e.target.value.replace(/[\u0E00-\u0E7F]/g, "");
-  setPassword(sanitized);
-};
+    // ตัดอักขระภาษาไทยออกอัตโนมัติ (ช่วง ก-๛) เพื่อกันพิมพ์ภาษาไทยค้างในช่องรหัสผ่าน
+    const sanitized = e.target.value.replace(/[\u0E00-\u0E7F]/g, "");
+    setPassword(sanitized);
+  };
   const isPasswordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
 
@@ -42,8 +43,10 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password.length < 8) {
-      setError("รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร");
+    if (!isPasswordValid(password)) {
+      setError(
+        "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร รวมถึงตัวพิมพ์ใหญ่ (A-Z) และตัวเลข (0-9)"
+      );
       return;
     }
 

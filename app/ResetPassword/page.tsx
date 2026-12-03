@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { KeyRound, Mail, ArrowLeft, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import Footer from "@/components/Footer";
+import { isPasswordValid } from "@/lib/passwordValidation";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -15,10 +16,6 @@ export default function ResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const hasUpperCase = /[A-Z]/.test(password);
-  const hasNumber = /[0-9]/.test(password);
-  const isPasswordValid =
-    password.length >= 8 && hasUpperCase && hasNumber;
   const isPasswordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
 
@@ -77,7 +74,7 @@ export default function ResetPasswordPage() {
     setError("");
     setMessage("");
 
-    if (!isPasswordValid) {
+    if (!isPasswordValid(password)) {
       setError(
         "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร รวมถึงตัวพิมพ์ใหญ่ (A-Z) และตัวเลข (0-9)"
       );
