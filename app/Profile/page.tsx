@@ -122,7 +122,7 @@ function ProfilePageContent({
       if (providersError) {
         console.error("Unable to load providers:", providersError);
         if (!isCancelled) {
-          setFeedback("ไม่สามารถโหลดข้อมูลค่ายแปล / นามปากกาได้");
+          setFeedback("ไม่สามารถโหลดข้อมูลนามปากกาได้");
         }
       }
 
@@ -150,7 +150,7 @@ function ProfilePageContent({
           firstProvider?.description ||
           (ownProfile
             ? "ยินดีต้อนรับเข้าสู่โปรไฟล์ของผมครับ มีนิยายที่อยากแบ่งปันให้ทุกคนได้อ่าน"
-            : "ยังไม่มีคำอธิบายโปรไฟล์นักเขียน / ค่ายแปล"),
+            : "ยังไม่มีคำอธิบายโปรไฟล์นักเขียน"),
       });
 
       if (providerIds.length > 0) {
@@ -373,7 +373,7 @@ function ProfilePageContent({
 
         <section className="mb-8">
           <h2 className="text-xl sm:text-2xl font-bold mb-4">
-            โปรไฟล์นักเขียน / ค่ายแปล
+            โปรไฟล์นักเขียน
           </h2>
 
           <div className="bg-[#303a46] rounded-xl p-4 sm:p-5">

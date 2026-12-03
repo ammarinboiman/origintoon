@@ -84,7 +84,7 @@ export default function CreateNovelPage() {
 
       setUserId(user.id);
 
-      // ดึงเฉพาะค่ายแปล/นามปากกาที่เป็นของ user คนนี้เท่านั้น
+      // ดึงเฉพาะนามปากกาที่เป็นของ user คนนี้เท่านั้น
       const { data: providerData, error: providerError } = await supabase
         .from("providers")
         .select("id, name")
@@ -183,7 +183,7 @@ export default function CreateNovelPage() {
     // ตรวจสอบซ้ำว่า provider ที่เลือกเป็นของ userId จริง
     const validProvider = providers.find((p) => p.id === providerId);
     if (!validProvider) {
-      setErrorMsg("กรุณาเลือกค่ายแปล / นามปากกาของคุณให้ถูกต้อง");
+      setErrorMsg("กรุณาเลือกนามปากกาของคุณให้ถูกต้อง");
       return;
     }
 
@@ -218,7 +218,7 @@ export default function CreateNovelPage() {
       type: "publish_novel",
       target_id: createdNovel.id,
       title: `ขออนุมัติเผยแพร่นิยาย: ${createdNovel.title}`,
-      details: `ค่ายแปล/นามปากกา: ${validProvider.name}`,
+      details: `นามปากกา: ${validProvider.name}`,
       status: "pending",
     });
     if (ticketError) {
@@ -336,7 +336,7 @@ export default function CreateNovelPage() {
             />
           </div>
 
-          {/* ผู้แต่งต้นฉบับ & ค่ายแปล/นามปากกา */}
+          {/* ผู้แต่งต้นฉบับ & นามปากกา */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-sm font-bold mb-1">
@@ -366,7 +366,7 @@ export default function CreateNovelPage() {
                   className="w-full rounded-lg bg-white px-3.5 py-2.5 text-sm text-gray-900 border border-gray-300 focus:border-blue-500 focus:outline-none"
                 >
                   {providers.length === 0 ? (
-                    <option value="">ไม่พบค่ายแปลของบัญชีนี้</option>
+                    <option value="">ไม่พบนามปากกาของบัญชีนี้</option>
                   ) : (
                     providers.map((p) => (
                       <option key={p.id} value={p.id}>

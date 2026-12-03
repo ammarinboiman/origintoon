@@ -679,7 +679,7 @@ export default function AdminDashboardPage() {
                           </div>
 
                           <p className="text-xs text-gray-300">
-                            ค่าย/ผู้เขียน:{" "}
+                            นามปากกา/ผู้เขียน:{" "}
                             <span className="font-semibold text-[#FFEBCD]">
                               {novel.providers?.name || novel.author || "ไม่ระบุ"}
                             </span>{" "}

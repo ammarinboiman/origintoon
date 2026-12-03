@@ -1,5 +1,5 @@
 // ===== Enums (ตรงกับ CHECK constraint ใน DB) =====
-export type NovelStatus = 'ongoing' | 'completed' | 'dropped';
+export type NovelStatus = 'ongoing' | 'completed';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 export type UserRole = 'reader' | 'translator' | 'admin';
 export type TicketType = 'publish_novel' | 'create_provider' | 'report_content' | 'general';
@@ -95,7 +95,6 @@ export interface Ticket {
 export const STATUS_LABEL: Record<NovelStatus, string> = {
   ongoing: 'กำลังอัปเดต',
   completed: 'จบแล้ว',
-  dropped: 'พักเรื่อง',
 };
 
 // ===== Helper: แปลง Novel จาก DB → UI =====

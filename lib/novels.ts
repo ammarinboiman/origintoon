@@ -3,7 +3,7 @@ import type { Novel } from "@/types/novel";
 
 type StatusFilter = "ongoing" | "completed";
 
-// ดึงชื่อค่ายแปล (providers) + จำนวนตอน (chapters) มาพร้อมกันในคำสั่งเดียว
+// ดึงชื่อนามปากกา (providers) + จำนวนตอน (chapters) มาพร้อมกันในคำสั่งเดียว
 const NOVEL_SELECT = `*, provider:providers(name), chapters(count)`;
 
 type NovelRow = Omit<Novel, "chapter_count"> & {

@@ -41,7 +41,6 @@ interface ChapterItem {
 const STATUS_STYLES: Record<NovelStatus, string> = {
   ongoing: "border-sky-400/20 bg-sky-400/10 text-sky-200",
   completed: "border-emerald-400/20 bg-emerald-400/10 text-emerald-200",
-  dropped: "border-gray-400/20 bg-gray-400/10 text-gray-300",
 };
 
 function formatDate(date: string) {
@@ -226,7 +225,7 @@ function NovelDetailContent() {
                 )}
                 {provider?.name && (
                   <p>
-                    ค่ายแปล / นามปากกา{" "}
+                    นามปากกา{" "}
                     {provider.owner_id ? (
                       <Link
                         href={`/Profile?userId=${encodeURIComponent(provider.owner_id)}`}

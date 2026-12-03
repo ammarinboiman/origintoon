@@ -315,13 +315,13 @@ export default function EditProfilePage() {
 
           <div>
             <label className="mb-1.5 block text-sm font-medium text-gray-200">
-              คำอธิบายโปรไฟล์นักเขียน / ค่ายแปล
+              คำอธิบายโปรไฟล์นักเขียน
             </label>
             <textarea
               rows={4}
               value={bioDescription}
               onChange={(e) => setBioDescription(e.target.value)}
-              placeholder="เขียนข้อความแนะนำตัว หรือรายละเอียดค่ายแปล..."
+              placeholder="เขียนข้อความแนะนำตัว..."
               className="w-full rounded-lg border border-gray-500/60 bg-[#222830] px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-[#f97316]"
             />
           </div>
