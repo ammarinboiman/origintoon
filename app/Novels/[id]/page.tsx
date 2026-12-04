@@ -274,6 +274,7 @@ function NovelDetailContent() {
             alt=""
             fill
             unoptimized
+            loading="eager"
             sizes="(max-width: 1024px) 100vw, 1024px"
             aria-hidden="true"
             className="scale-110 object-cover opacity-25 blur-2xl"
@@ -290,7 +291,7 @@ function NovelDetailContent() {
                 fill
                 sizes="(max-width: 640px) 144px, 192px"
                 className="object-cover"
-                priority
+                loading="eager"
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-gray-500">
@@ -414,7 +415,7 @@ function NovelDetailContent() {
               {resumeChapterNumber !== null && (
                 <Link
                   href={`/Novels/${novel.id}/Chapters/${resumeChapterNumber}${previewQuery}`}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-400 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-300"
                 >
                   อ่านต่อ <ArrowRight className="h-4 w-4" />
                 </Link>

@@ -345,6 +345,7 @@ function ReadChapterPageContent() {
             alt=""
             fill
             unoptimized
+            loading="eager"
             sizes="(max-width: 640px) 100vw, 960px"
             aria-hidden="true"
             className="object-cover opacity-25 blur-2xl scale-110"
@@ -362,6 +363,7 @@ function ReadChapterPageContent() {
                 unoptimized
                 sizes="(max-width: 640px) 144px, 192px"
                 className="object-cover"
+                loading="eager"
               />
             ) : (
               <div className="flex h-full items-center justify-center px-3 text-center text-sm text-gray-400">
@@ -482,7 +484,7 @@ function ReadChapterPageContent() {
           <button
             type="button"
             disabled
-            className="min-h-11 flex-1 cursor-not-allowed rounded-xl bg-orange-950/60 px-4 py-3 text-sm font-bold text-orange-900 sm:flex-none"
+            className="min-h-11 flex-1 cursor-not-allowed rounded-xl border border-gray-700 bg-[#1b2026] px-4 py-3 text-sm font-semibold text-gray-600 sm:flex-none"
           >
             ตอนถัดไป →
           </button>
