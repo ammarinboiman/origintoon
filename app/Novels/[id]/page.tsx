@@ -42,8 +42,8 @@ interface ChapterItem {
 }
 
 const STATUS_STYLES: Record<NovelStatus, string> = {
-  ongoing: "border-sky-400/20 bg-sky-400/10 text-sky-200",
-  completed: "border-emerald-400/20 bg-emerald-400/10 text-emerald-200",
+  ongoing: "border-emerald-400/20 bg-emerald-400/10 text-emerald-200",
+  completed: "border-blue-400/20 bg-blue-400/10 text-blue-200",
 };
 
 function formatDate(date: string) {

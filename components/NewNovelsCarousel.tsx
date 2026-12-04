@@ -150,7 +150,10 @@ export default function NewNovelsCarousel({
                   </span>
                 </div>
                 <p className="text-[11px] sm:text-xs text-gray-300 mt-1">
-                  {STATUS_LABEL[novel.status]} • {novel.chapter_count ?? 0} ตอน
+                  <span className={novel.status === "ongoing" ? "text-green-300" : "text-blue-300"}>
+                    {STATUS_LABEL[novel.status]}
+                  </span>{" "}
+                  • {novel.chapter_count ?? 0} ตอน
                 </p>
               </div>
             </div>

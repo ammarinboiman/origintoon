@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
-import type { Profile } from "@/types/novel";
+import { STATUS_LABEL, type NovelStatus, type Profile } from "@/types/novel";
 import {
   formatTicketRequestDetails,
   parseTicketRequestDetails,
@@ -43,7 +43,7 @@ interface MyNovelItem {
   id: string;
   title: string;
   author: string;
-  status: string;
+  status: NovelStatus;
   approvalStatus: string;
   providerName: string;
   coverUrl: string | null;
@@ -1228,11 +1228,11 @@ function ProfilePageContent({
                           novel.status === "ongoing"
                             ? "text-green-300"
                             : novel.status === "completed"
-                              ? "text-green-500"
+                              ? "text-blue-300"
                             : "text-gray-300"
                         }`}
                       >
-                        {novel.status}
+                        {STATUS_LABEL[novel.status]}
                       </span>
                       {isOwnProfile && (
                         <span

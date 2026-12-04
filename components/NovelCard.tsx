@@ -2,12 +2,14 @@ import React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { AtSign } from "lucide-react";
+import type { NovelStatus } from "@/types/novel";
 
 interface DisplayNovel {
   id: string;
   title: string;
   cover_url: string | null;
   providerName: string;
+  status: NovelStatus;
   statusLabel: string;
   chapter_count?: number;
 }
@@ -51,8 +53,11 @@ export default function NovelCard({
         {novel.title}
       </h3>
 
-      <p className="text-[11px] text-gray-400 mt-0.5">
-        {novel.statusLabel} • {novel.chapter_count ?? 0} ตอน
+      <p className="text-[11px] mt-0.5">
+        <span className={novel.status === "ongoing" ? "text-green-300" : "text-blue-300"}>
+          {novel.statusLabel}
+        </span>{" "}
+        • {novel.chapter_count ?? 0} ตอน
       </p>
 
       <div className="flex items-center gap-1 mt-1 text-[11px] text-[#22c55e]">
