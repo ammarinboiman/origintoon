@@ -183,6 +183,7 @@ function ProfilePageContent({
   const [selectedTicket, setSelectedTicket] = useState<ProfileTicket | null>(
     null
   );
+  const hasScrolledToNovelTicket = React.useRef(false);
 
   const novelsPerPage = 5;
 
@@ -438,6 +439,27 @@ function ProfilePageContent({
       isCancelled = true;
     };
   }, [isOwnProfile, userId]);
+
+  useEffect(() => {
+    if (!novelCreated) {
+      hasScrolledToNovelTicket.current = false;
+      return;
+    }
+    if (
+      loading ||
+      !isOwnProfile ||
+      profileTab !== "tickets" ||
+      hasScrolledToNovelTicket.current
+    ) {
+      return;
+    }
+
+    const ticketSection = document.getElementById("profile-tickets");
+    if (!ticketSection) return;
+
+    hasScrolledToNovelTicket.current = true;
+    ticketSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [isOwnProfile, loading, novelCreated, profileTab]);
 
   const totalPages = Math.max(1, Math.ceil(myNovels.length / novelsPerPage));
   const currentNovels = myNovels.slice(
@@ -936,7 +958,7 @@ function ProfilePageContent({
         )}
 
         {isOwnProfile && profileTab === "tickets" && (
-          <section className="space-y-4">
+          <section id="profile-tickets" className="scroll-mt-6 space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold">Tickets</h2>
@@ -1167,16 +1189,16 @@ function ProfilePageContent({
             )}
           </div>
 
-          <div className="border border-gray-600/70 rounded-lg p-3 sm:p-5 space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {currentNovels.length > 0 ? (
               currentNovels.map((novel) => (
                 <article
                   key={novel.id}
-                  className="grid grid-cols-[34%_minmax(0,1fr)] sm:grid-cols-[192px_minmax(0,1fr)] gap-4 sm:gap-7"
+                  className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] gap-3 rounded-lg border border-gray-600/70 bg-[#242930] p-2 sm:grid-cols-[120px_minmax(0,1fr)] lg:grid-cols-[84px_minmax(0,1fr)]"
                 >
                   <Link
                     href={`/Novels/${novel.id}`}
-                    className="relative w-full aspect-[3/4] bg-[#d8d8d8] rounded-md overflow-hidden block"
+                    className="relative col-start-1 row-start-1 block aspect-[3/4] w-full overflow-hidden rounded-md bg-[#d8d8d8]"
                   >
                     {isSafeUrl(novel.coverUrl) && (
                       <img
@@ -1187,7 +1209,7 @@ function ProfilePageContent({
                     )}
                   </Link>
 
-                  <div className="flex flex-col min-w-0">
+                  <div className="col-start-2 row-start-1 flex min-w-0 flex-col">
                     <Link
                       href={`/Novels/${novel.id}`}
                       className="font-bold text-sm sm:text-lg leading-snug mb-4 hover:text-[#f97316] transition-colors w-fit"
@@ -1236,40 +1258,40 @@ function ProfilePageContent({
                       Chapter : {novel.chapterCount}
                     </p>
 
-                    {isOwnProfile && (
-                      <div className="flex flex-wrap gap-2 mt-4">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openNewTicketModal("manage_chapter", novel.id)
-                          }
-                          className="bg-green-600 hover:bg-green-700 text-white text-xs px-3 py-1.5 rounded transition-colors"
-                        >
-                          จัดการตอน
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openNewTicketModal("delete_chapter", novel.id)
-                          }
-                          className="bg-amber-600 hover:bg-amber-700 text-white text-xs px-3 py-1.5 rounded transition-colors"
-                        >
-                          ขอลบตอน
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openNewTicketModal("delete_novel", novel.id)
-                          }
-                          className="bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded transition-colors"
-                        >
-                          ขอลบผลงาน
-                        </button>
-                      </div>
-                    )}
                   </div>
+                  {isOwnProfile && (
+                    <div className="col-span-2 row-start-2 flex flex-nowrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openNewTicketModal("manage_chapter", novel.id)
+                        }
+                        className="whitespace-nowrap rounded bg-green-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-green-700"
+                      >
+                        จัดการตอน
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openNewTicketModal("delete_chapter", novel.id)
+                        }
+                        className="whitespace-nowrap rounded bg-amber-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-amber-700"
+                      >
+                        ขอลบตอน
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openNewTicketModal("delete_novel", novel.id)
+                        }
+                        className="whitespace-nowrap rounded bg-red-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-red-700"
+                      >
+                        ขอลบผลงาน
+                      </button>
+                    </div>
+                  )}
                 </article>
               ))
             ) : (
@@ -1765,7 +1787,10 @@ function ProfilePageContent({
                   {newTicketType === "publish_novel" ? (
                     <button
                       type="button"
-                      onClick={() => router.push("/Novels/Create")}
+                      onClick={() => {
+                        closeNewTicketModal();
+                        router.push("/Novels/Create");
+                      }}
                       className="inline-flex items-center gap-2 rounded-lg bg-[#f97316] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500"
                     >
                       <Plus className="h-4 w-4" />

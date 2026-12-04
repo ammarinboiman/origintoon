@@ -167,7 +167,7 @@ export default function NewNovelsCarousel({
             onClick={() =>
               scrollToIndex((active - 1 + novels.length) % novels.length)
             }
-            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-white/80 hover:bg-white text-gray-700 shadow-md transition cursor-pointer"
+            className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-black/20 hover:bg-black/40 text-white shadow-md transition cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -175,7 +175,7 @@ export default function NewNovelsCarousel({
             type="button"
             aria-label="สไลด์ถัดไป"
             onClick={() => scrollToIndex((active + 1) % novels.length)}
-            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-white/80 hover:bg-white text-gray-700 shadow-md transition cursor-pointer"
+            className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-black/20 hover:bg-black/40 text-white shadow-md transition cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>

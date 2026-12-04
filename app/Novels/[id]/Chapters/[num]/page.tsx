@@ -370,8 +370,8 @@ function ReadChapterPageContent() {
             )}
           </div>
 
-          <div className="min-w-0 flex-1 text-center sm:text-left">
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+          <div className="min-w-0 flex-1">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <span className="rounded-full border border-white/20 bg-black/30 px-3 py-1 text-xs text-gray-200">
                 {novel.status}
               </span>
