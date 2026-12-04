@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   BookOpen,
   CalendarDays,
   Eye,
@@ -15,6 +17,7 @@ import { supabase } from "@/lib/supabase";
 import { STATUS_LABEL, type NovelStatus } from "@/types/novel";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import ExpandableSynopsis from "@/components/ExpandableSynopsis";
 
 interface NovelDetail {
   id: string;
@@ -59,6 +62,13 @@ function NovelDetailContent() {
 
   const [novel, setNovel] = useState<NovelDetail | null>(null);
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
+  const [resumeChapterNumber, setResumeChapterNumber] = useState<number | null>(
+    null
+  );
+  const [userId, setUserId] = useState<string | null>(null);
+  const [isBookmarked, setIsBookmarked] = useState(false);
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
+  const [bookmarkError, setBookmarkError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [chapterError, setChapterError] = useState("");
@@ -70,6 +80,10 @@ function NovelDetailContent() {
       setLoading(true);
       setLoadError("");
       setChapterError("");
+      setResumeChapterNumber(null);
+      setUserId(null);
+      setIsBookmarked(false);
+      setBookmarkError("");
 
       if (isAdminPreview) {
         const response = await fetch(
@@ -124,11 +138,56 @@ function NovelDetailContent() {
         .order("chapter_number", { ascending: true });
 
       if (cancelled) return;
+      const availableChapters = chapterData ?? [];
       if (chaptersQueryError) {
         console.error("Failed to load chapters:", chaptersQueryError);
         setChapterError("โหลดรายการตอนไม่สำเร็จ");
       } else {
-        setChapters(chapterData ?? []);
+        setChapters(availableChapters);
+      }
+
+      const {
+        data: { session },
+        error: userError,
+      } = await supabase.auth.getSession();
+
+      if (cancelled) return;
+      if (userError) {
+        console.error("Failed to load current user:", userError);
+      } else if (session?.user) {
+        setUserId(session.user.id);
+        const [bookmarkResult, historyResult] = await Promise.all([
+          supabase
+            .from("bookmarks")
+            .select("novel_id")
+            .eq("user_id", session.user.id)
+            .eq("novel_id", novelId)
+            .maybeSingle(),
+          supabase
+            .from("reading_history")
+            .select("last_chapter_id")
+            .eq("user_id", session.user.id)
+            .eq("novel_id", novelId)
+            .maybeSingle(),
+        ]);
+
+        if (cancelled) return;
+        if (bookmarkResult.error) {
+          console.error("Failed to load bookmark status:", bookmarkResult.error);
+          setBookmarkError("โหลดสถานะการบันทึกนิยายไม่สำเร็จ");
+        } else {
+          setIsBookmarked(Boolean(bookmarkResult.data));
+        }
+
+        const readingHistory = historyResult.data;
+        if (historyResult.error) {
+          console.error("Failed to load reading history:", historyResult.error);
+        } else if (readingHistory?.last_chapter_id) {
+          const resumeChapter = availableChapters.find(
+            (chapter) => chapter.id === readingHistory.last_chapter_id
+          );
+          setResumeChapterNumber(resumeChapter?.chapter_number ?? null);
+        }
       }
 
       setLoading(false);
@@ -140,9 +199,39 @@ function NovelDetailContent() {
     };
   }, [isAdminPreview, novelId]);
 
+  const handleBookmarkToggle = async () => {
+    if (!userId || bookmarkBusy) return;
+
+    setBookmarkBusy(true);
+    setBookmarkError("");
+    try {
+      if (isBookmarked) {
+        const { error } = await supabase
+          .from("bookmarks")
+          .delete()
+          .eq("user_id", userId)
+          .eq("novel_id", novelId);
+        if (error) throw error;
+        setIsBookmarked(false);
+      } else {
+        const { error } = await supabase.from("bookmarks").insert({
+          user_id: userId,
+          novel_id: novelId,
+        });
+        if (error) throw error;
+        setIsBookmarked(true);
+      }
+    } catch (error) {
+      console.error("Failed to update saved novel:", error);
+      setBookmarkError("บันทึกการเปลี่ยนแปลงไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      setBookmarkBusy(false);
+    }
+  };
+
   if (loading) {
     return (
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:py-12">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 lg:py-12">
         <div className="h-72 animate-pulse rounded-3xl border border-white/5 bg-white/[0.03]" />
         <div className="h-64 animate-pulse rounded-3xl border border-white/5 bg-white/[0.03]" />
       </main>
@@ -177,17 +266,29 @@ function NovelDetailContent() {
     : novel.provider;
 
   return (
-    <main className="mx-auto max-w-6xl space-y-7 px-4 py-7 sm:px-6 sm:py-10">
+    <main className="mx-auto max-w-5xl space-y-7 px-4 py-7 sm:px-6 sm:py-10">
       <section className="relative isolate overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-[#292f38] via-[#242930] to-[#20242a] shadow-2xl shadow-black/20">
+        {novel.cover_url && (
+          <Image
+            src={novel.cover_url}
+            alt=""
+            fill
+            unoptimized
+            sizes="(max-width: 1024px) 100vw, 1024px"
+            aria-hidden="true"
+            className="scale-110 object-cover opacity-25 blur-2xl"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#111419]/95 via-[#111419]/80 to-[#111419]/55" />
         <div className="pointer-events-none absolute -right-24 -top-32 -z-10 h-80 w-80 rounded-full bg-orange-500/10 blur-3xl" />
-        <div className="flex flex-col gap-7 p-5 sm:p-8 md:flex-row md:gap-9 lg:p-10">
-          <div className="relative mx-auto aspect-[2/3] w-40 shrink-0 overflow-hidden rounded-2xl bg-[#171a1f] shadow-xl shadow-black/40 ring-1 ring-white/10 sm:w-48 md:mx-0 md:w-56">
+        <div className="relative z-10 flex flex-col gap-7 p-5 sm:p-8 md:flex-row md:items-center md:gap-9 lg:p-10">
+          <div className="relative mx-auto aspect-[3/4] w-36 shrink-0 overflow-hidden rounded-2xl bg-[#171a1f] shadow-xl shadow-black/40 ring-1 ring-white/10 sm:w-48 md:mx-0">
             {novel.cover_url ? (
               <Image
                 src={novel.cover_url}
                 alt={`ปกเรื่อง ${novel.title}`}
                 fill
-                sizes="(max-width: 640px) 160px, (max-width: 768px) 192px, 224px"
+                sizes="(max-width: 640px) 144px, 192px"
                 className="object-cover"
                 priority
               />
@@ -213,7 +314,7 @@ function NovelDetailContent() {
               )}
             </div>
 
-            <h1 className="mt-4 text-2xl font-extrabold leading-tight text-white sm:text-3xl lg:text-4xl">
+            <h1 className="mt-4 text-xl font-extrabold leading-tight text-white sm:text-2xl lg:text-3xl">
               {novel.title}
             </h1>
             {(novel.author || provider?.name) && (
@@ -246,50 +347,100 @@ function NovelDetailContent() {
                 <BookOpen className="h-4 w-4 text-orange-300" />
                 {chapters.length} ตอน
               </span>
+              {!isAdminPreview &&
+                (userId ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleBookmarkToggle()}
+                    disabled={bookmarkBusy}
+                    aria-pressed={isBookmarked}
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-black/10 px-3 py-2 text-sm text-gray-200 transition hover:border-orange-400/50 hover:text-orange-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isBookmarked ? (
+                      <BookmarkCheck className="h-4 w-4 text-orange-300" />
+                    ) : (
+                      <Bookmark className="h-4 w-4 text-orange-300" />
+                    )}
+                    {bookmarkBusy
+                      ? "กำลังบันทึก..."
+                      : isBookmarked
+                        ? "บันทึกแล้ว"
+                        : "บันทึกเรื่อง"}
+                  </button>
+                ) : (
+                  <Link
+                    href="/Login"
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-black/10 px-3 py-2 text-sm text-gray-200 transition hover:border-orange-400/50 hover:text-orange-200"
+                  >
+                    <Bookmark className="h-4 w-4 text-orange-300" />
+                    เข้าสู่ระบบเพื่อบันทึก
+                  </Link>
+                ))}
             </div>
+            {bookmarkError && (
+              <p role="alert" className="mt-2 text-sm text-rose-300">
+                {bookmarkError}
+              </p>
+            )}
             <div className="mt-6 border-t border-white/10 pt-5">
               <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-200">
                 <Sparkles className="h-4 w-4 text-orange-300" />
                 เรื่องย่อ
               </h2>
-              <p className="whitespace-pre-line text-sm leading-7 text-gray-300">
-                {novel.synopsis?.trim() || "ยังไม่มีเรื่องย่อ"}
-              </p>
+              <ExpandableSynopsis
+                text={novel.synopsis?.trim() || "ยังไม่มีเรื่องย่อ"}
+                className="text-sm leading-7 text-gray-300"
+              />
             </div>
-
-            {firstChapter && (
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link
-                  href={`/Novels/${novel.id}/Chapters/${firstChapter.chapter_number}${previewQuery}`}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400"
-                >
-                  อ่านตอนแรก <ArrowRight className="h-4 w-4" />
-                </Link>
-                {latestChapter && latestChapter.id !== firstChapter.id && (
-                  <Link
-                    href={`/Novels/${novel.id}/Chapters/${latestChapter.chapter_number}${previewQuery}`}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-gray-100 transition hover:border-orange-400/50 hover:bg-white/10"
-                  >
-                    อ่านตอนล่าสุด
-                  </Link>
-                )}
-              </div>
-            )}
           </div>
         </div>
       </section>
 
       <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#242930] shadow-xl shadow-black/10">
-        <div className="flex items-center justify-between gap-4 border-b border-white/10 px-5 py-5 sm:px-7">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-300">
-              Chapters
-            </p>
-            <h2 className="mt-1 text-xl font-bold text-white">รายการตอน</h2>
+        <div className="flex flex-col gap-4 border-b border-white/10 px-5 py-5 sm:px-7 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-300">
+                Chapters
+              </p>
+              <h2 className="mt-1 text-xl font-bold text-white">รายการตอน</h2>
+            </div>
+            <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm text-gray-300">
+              {chapters.length} ตอน
+            </span>
           </div>
-          <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm text-gray-300">
-            {chapters.length} ตอน
-          </span>
+          {firstChapter && (
+            <div className="flex flex-wrap gap-2 md:justify-end">
+              {resumeChapterNumber !== null && (
+                <Link
+                  href={`/Novels/${novel.id}/Chapters/${resumeChapterNumber}${previewQuery}`}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-400"
+                >
+                  อ่านต่อ <ArrowRight className="h-4 w-4" />
+                </Link>
+              )}
+              <Link
+                href={`/Novels/${novel.id}/Chapters/${firstChapter.chapter_number}${previewQuery}`}
+                className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
+                  resumeChapterNumber === null
+                    ? "bg-orange-500 text-white shadow-lg shadow-orange-950/30 hover:bg-orange-400"
+                    : "border border-white/15 bg-white/5 text-gray-100 hover:border-orange-400/50 hover:bg-white/10"
+                }`}
+              >
+                อ่านตอนแรก <ArrowRight className="h-4 w-4" />
+              </Link>
+              {latestChapter &&
+                latestChapter.id !== firstChapter.id &&
+                latestChapter.chapter_number !== resumeChapterNumber && (
+                  <Link
+                    href={`/Novels/${novel.id}/Chapters/${latestChapter.chapter_number}${previewQuery}`}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-gray-100 transition hover:border-orange-400/50 hover:bg-white/10"
+                  >
+                    อ่านตอนล่าสุด
+                  </Link>
+                )}
+            </div>
+          )}
         </div>
 
         {chapterError ? (
@@ -346,7 +497,7 @@ export default function NovelDetailPage() {
       <div className="flex-1">
         <Suspense
           fallback={
-            <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+            <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
               <div className="h-72 animate-pulse rounded-3xl border border-white/5 bg-white/[0.03]" />
             </main>
           }

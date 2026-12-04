@@ -6,6 +6,8 @@ import Image from "next/image";
 import { useParams, useSearchParams } from "next/navigation";
 import { MessageCircle, Send } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import ExpandableSynopsis from "@/components/ExpandableSynopsis";
+import Navbar from "@/components/Navbar";
 
 interface ChapterData {
   id: string;
@@ -26,6 +28,10 @@ interface NovelHeaderData {
   title: string;
   cover_url: string | null;
   author: string | null;
+  provider:
+    | { name: string; owner_id: string }
+    | { name: string; owner_id: string }[]
+    | null;
   synopsis: string | null;
   status: string;
   approval_status: string;
@@ -133,7 +139,7 @@ function ReadChapterPageContent() {
           supabase
             .from("novels")
             .select(
-              "id, title, cover_url, author, synopsis, status, approval_status, is_nsfw"
+              "id, title, cover_url, author, synopsis, provider:providers(name, owner_id), status, approval_status, is_nsfw"
             )
             .eq("id", novelId)
             .maybeSingle(),
@@ -319,13 +325,16 @@ function ReadChapterPageContent() {
   }
   if (!chapter || !novel) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 text-center text-gray-300">
+      <div className="mx-auto max-w-5xl px-4 py-10 text-center text-gray-300">
         {loadError || "ไม่พบตอนที่ต้องการอ่าน"}
       </div>
     );
   }
 
   const previewQuery = isAdminPreview ? "?preview=1" : "";
+  const provider = Array.isArray(novel.provider)
+    ? novel.provider[0]
+    : novel.provider;
 
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:py-10">
@@ -362,12 +371,6 @@ function ReadChapterPageContent() {
           </div>
 
           <div className="min-w-0 flex-1 text-center sm:text-left">
-            <Link
-              href={`/Novels/${novel.id}${previewQuery}`}
-              className="text-sm font-medium text-orange-300 hover:text-orange-200 hover:underline"
-            >
-              ← กลับหน้าหลักของเรื่อง
-            </Link>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
               <span className="rounded-full border border-white/20 bg-black/30 px-3 py-1 text-xs text-gray-200">
                 {novel.status}
@@ -378,24 +381,49 @@ function ReadChapterPageContent() {
                 </span>
               )}
             </div>
-            <h1 className="mt-3 text-2xl font-extrabold leading-tight text-white sm:text-3xl">
-              {novel.title}
+            <h1 className="mt-3 text-xl font-extrabold leading-tight text-white sm:text-2xl lg:text-3xl">
+              <Link
+                href={`/Novels/${novel.id}${previewQuery}`}
+                className="transition hover:text-orange-200"
+              >
+                {novel.title}
+              </Link>
             </h1>
-            {novel.author && (
-              <p className="mt-2 text-sm text-gray-300">
-                ผู้แต่ง: {novel.author}
-              </p>
+            {(novel.author || provider?.name) && (
+              <div className="mt-2 space-y-1 text-sm text-gray-300">
+                {novel.author && (
+                  <p>
+                    ผู้แต่ง: <span className="text-gray-200">{novel.author}</span>
+                  </p>
+                )}
+                {provider?.name && (
+                  <p>
+                    นามปากกา:{" "}
+                    {provider.owner_id ? (
+                      <Link
+                        href={`/Profile?userId=${encodeURIComponent(provider.owner_id)}`}
+                        className="text-gray-200 underline decoration-transparent transition hover:text-orange-300 hover:decoration-current"
+                      >
+                        {provider.name}
+                      </Link>
+                    ) : (
+                      <span className="text-gray-200">{provider.name}</span>
+                    )}
+                  </p>
+                )}
+              </div>
             )}
             {novel.synopsis && (
-              <p className="mt-3 line-clamp-3 max-w-2xl text-sm leading-6 text-gray-300">
-                {novel.synopsis}
-              </p>
+              <ExpandableSynopsis
+                text={novel.synopsis}
+                className="mt-3 max-w-2xl text-sm leading-6 text-gray-300"
+              />
             )}
           </div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-3xl rounded-2xl border border-gray-700/70 bg-[#222830] px-5 py-6 shadow-lg sm:px-10 sm:py-9">
+      <section className="w-full rounded-2xl border border-gray-700/70 bg-[#222830] px-5 py-6 shadow-lg sm:px-10 sm:py-9">
         <div className="mb-6 flex items-start justify-between gap-4 border-b border-gray-600/70 pb-4">
           <h2 className="text-xl font-bold leading-snug text-white sm:text-2xl">
             ตอนที่ {chapter.chapter_number}
@@ -417,7 +445,7 @@ function ReadChapterPageContent() {
 
       <nav
         aria-label="นำทางระหว่างตอน"
-        className="mx-auto flex max-w-3xl items-center justify-between gap-3"
+        className="flex w-full items-center justify-between gap-3"
       >
         {previousChapterNumber ? (
           <Link
@@ -462,7 +490,7 @@ function ReadChapterPageContent() {
       </nav>
 
       {!isAdminPreview && (
-        <section className="mx-auto max-w-3xl overflow-hidden rounded-2xl border border-gray-700/70 bg-[#222830] shadow-lg">
+        <section className="w-full overflow-hidden rounded-2xl border border-gray-700/70 bg-[#222830] shadow-lg">
         <div className="flex items-center gap-3 border-b border-gray-600/70 px-5 py-5 sm:px-7">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10 text-orange-300">
             <MessageCircle className="h-5 w-5" />
@@ -550,10 +578,13 @@ function ReadChapterPageContent() {
 
 export default function ReadChapterPage() {
   return (
-    <Suspense
-      fallback={<div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>}
-    >
-      <ReadChapterPageContent />
-    </Suspense>
+    <div className="min-h-screen bg-[#1e2227] text-[#ededed]">
+      <Navbar />
+      <Suspense
+        fallback={<div className="p-8 text-center">กำลังโหลดเนื้อหาตอน...</div>}
+      >
+        <ReadChapterPageContent />
+      </Suspense>
+    </div>
   );
 }

@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeAdminRequest } from "@/lib/adminServer";
+import {
+  parseTicketRequestDetails,
+  ticketRequestLabelFromTitle,
+} from "@/lib/ticketRequests";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
 
@@ -11,7 +15,14 @@ type AdminAction =
   | { action: "reject_chapter"; chapterId: string; note: string }
   | { action: "delete_chapter"; chapterId: string; note: string }
   | { action: "delete_novel"; novelId: string; note: string }
-  | { action: "delete_comment"; commentId: string; note: string };
+  | { action: "delete_comment"; commentId: string; note: string }
+  | { action: "reply_ticket"; ticketId: string; note: string }
+  | {
+      action: "process_ticket_request";
+      ticketId: string;
+      decision: "approve" | "reject";
+      note: string;
+    };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -72,6 +83,23 @@ function parseAction(value: unknown): AdminAction | null {
       const note = actionNote(value.note);
       return commentId && note
         ? { action: value.action, commentId, note }
+        : null;
+    }
+    case "reply_ticket": {
+      const ticketId = nonEmptyString(value.ticketId);
+      const note = actionNote(value.note);
+      return ticketId && note
+        ? { action: value.action, ticketId, note }
+        : null;
+    }
+    case "process_ticket_request": {
+      const ticketId = nonEmptyString(value.ticketId);
+      const note = actionNote(value.note);
+      const decision = value.decision;
+      return ticketId &&
+        note &&
+        (decision === "approve" || decision === "reject")
+        ? { action: value.action, ticketId, decision, note }
         : null;
     }
     default:
@@ -440,6 +468,226 @@ export async function POST(request: NextRequest) {
       adminNote: `ความคิดเห็นของคุณ ("${comment.content.slice(0, 60)}...") ถูกลบเนื่องจาก: ${action.note}`,
     });
     if (noticeError) return databaseError(noticeError);
+  } else if (action.action === "reply_ticket") {
+    const { data: ticket, error: ticketError } = await client
+      .from("tickets")
+      .select("id")
+      .eq("id", action.ticketId)
+      .eq("type", "general")
+      .eq("status", "pending")
+      .maybeSingle();
+
+    if (ticketError) return databaseError(ticketError.message);
+    if (!ticket) {
+      return NextResponse.json(
+        { message: "ไม่พบ Ticket ที่เปิดอยู่หรือ Ticket นี้ดำเนินการแล้ว" },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const { data: updatedTicket, error: updateError } = await client
+      .from("tickets")
+      .update({
+        status: "approved",
+        admin_note: action.note,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ticket.id)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+
+    if (updateError) return databaseError(updateError.message);
+    if (!updatedTicket) {
+      return NextResponse.json(
+        { message: "Ticket นี้ถูกดำเนินการโดยผู้ดูแลท่านอื่นแล้ว" },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+  } else if (action.action === "process_ticket_request") {
+    const { data: ticket, error: ticketError } = await client
+      .from("tickets")
+      .select("id, user_id, type, status, title, details")
+      .eq("id", action.ticketId)
+      .maybeSingle();
+
+    if (ticketError) return databaseError(ticketError.message);
+    if (!ticket || ticket.type !== "general" || ticket.status !== "pending") {
+      return NextResponse.json(
+        { message: "ไม่พบ Ticket ที่เปิดอยู่หรือ Ticket นี้ดำเนินการแล้ว" },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const request = parseTicketRequestDetails(ticket.details);
+    const requestLabel = ticketRequestLabelFromTitle(ticket.title);
+    const expectedRequestLabel = request
+      ? request.kind === "manage_chapter"
+        ? "จัดการตอน"
+        : request.kind === "delete_chapter"
+          ? "ลบตอน"
+          : "ลบผลงาน"
+      : null;
+    if (!request || requestLabel !== expectedRequestLabel) {
+      return NextResponse.json(
+        { message: "ข้อมูลคำขอใน Ticket ไม่ถูกต้อง" },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (action.decision === "approve") {
+      const { data: novel, error: novelError } = await client
+        .from("novels")
+        .select("id, title, providers(owner_id)")
+        .eq("id", request.novelId)
+        .maybeSingle();
+
+      if (novelError) return databaseError(novelError.message);
+      if (!novel) {
+        return NextResponse.json(
+          { message: "ไม่พบนิยายที่เกี่ยวข้องกับคำขอนี้" },
+          { status: 404, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      const provider = firstRelation(novel.providers);
+      if (provider?.owner_id !== ticket.user_id) {
+        return NextResponse.json(
+          { message: "Ticket นี้ไม่ได้เป็นคำขอของเจ้าของนิยาย" },
+          { status: 403, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      if (request.kind === "manage_chapter") {
+        const now = new Date().toISOString();
+        if (request.operation === "add") {
+          const { data: existingChapter, error: existingChapterError } =
+            await client
+              .from("chapters")
+              .select("id")
+              .eq("novel_id", novel.id)
+              .eq("chapter_number", request.chapterNumber)
+              .maybeSingle();
+
+          if (existingChapterError) {
+            return databaseError(existingChapterError.message);
+          }
+          if (existingChapter) {
+            return NextResponse.json(
+              { message: "หมายเลขตอนนี้มีอยู่แล้ว กรุณาตรวจสอบก่อนดำเนินการ" },
+              { status: 409, headers: { "Cache-Control": "no-store" } }
+            );
+          }
+
+          const { error: insertError } = await client.from("chapters").insert({
+            novel_id: novel.id,
+            chapter_number: request.chapterNumber,
+            title: request.chapterTitle,
+            content: request.content,
+            approval_status: "approved",
+            published_at: now,
+            views: 0,
+          });
+          if (insertError) return databaseError(insertError.message);
+        } else {
+          const { data: chapter, error: chapterError } = await client
+            .from("chapters")
+            .select("id")
+            .eq("id", request.chapterId)
+            .eq("novel_id", novel.id)
+            .maybeSingle();
+
+          if (chapterError) return databaseError(chapterError.message);
+          if (!chapter) {
+            return NextResponse.json(
+              { message: "ไม่พบตอนที่ต้องการแก้ไข" },
+              { status: 404, headers: { "Cache-Control": "no-store" } }
+            );
+          }
+
+          const { data: duplicateChapter, error: duplicateError } =
+            await client
+              .from("chapters")
+              .select("id")
+              .eq("novel_id", novel.id)
+              .eq("chapter_number", request.chapterNumber)
+              .neq("id", chapter.id)
+              .maybeSingle();
+
+          if (duplicateError) return databaseError(duplicateError.message);
+          if (duplicateChapter) {
+            return NextResponse.json(
+              { message: "หมายเลขตอนนี้มีอยู่แล้ว กรุณาตรวจสอบก่อนดำเนินการ" },
+              { status: 409, headers: { "Cache-Control": "no-store" } }
+            );
+          }
+
+          const { error: updateChapterError } = await client
+            .from("chapters")
+            .update({
+              chapter_number: request.chapterNumber,
+              title: request.chapterTitle,
+              content: request.content,
+              approval_status: "approved",
+              published_at: now,
+            })
+            .eq("id", chapter.id)
+            .eq("novel_id", novel.id);
+
+          if (updateChapterError) {
+            return databaseError(updateChapterError.message);
+          }
+        }
+      } else if (request.kind === "delete_chapter") {
+        const { data: chapter, error: chapterError } = await client
+          .from("chapters")
+          .select("id")
+          .eq("id", request.chapterId)
+          .eq("novel_id", novel.id)
+          .maybeSingle();
+
+        if (chapterError) return databaseError(chapterError.message);
+        if (!chapter) {
+          return NextResponse.json(
+            { message: "ไม่พบตอนที่ต้องการลบ" },
+            { status: 404, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+
+        const { error: deleteError } = await client
+          .from("chapters")
+          .delete()
+          .eq("id", chapter.id)
+          .eq("novel_id", novel.id);
+        if (deleteError) return databaseError(deleteError.message);
+      } else {
+        const { error: deleteError } = await client
+          .from("novels")
+          .delete()
+          .eq("id", novel.id);
+        if (deleteError) return databaseError(deleteError.message);
+      }
+    }
+
+    const { data: updatedTicket, error: updateTicketError } = await client
+      .from("tickets")
+      .update({
+        status: action.decision === "approve" ? "approved" : "rejected",
+        admin_note: action.note,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", ticket.id)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
+
+    if (updateTicketError) return databaseError(updateTicketError.message);
+    if (!updatedTicket) {
+      return NextResponse.json(
+        { message: "Ticket นี้ถูกดำเนินการโดยผู้ดูแลท่านอื่นแล้ว" },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
   }
 
   return NextResponse.json(

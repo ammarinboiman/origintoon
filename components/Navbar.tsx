@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Bell, Search, User, LogOut, Mail, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
-import AdminReturnLink from "@/components/AdminReturnLink";
+import AdminNavbar from "@/components/AdminNavbar";
 
 interface NavbarProps {
   onSearchClick?: () => void;
@@ -13,30 +13,82 @@ interface NavbarProps {
 
 export default function Navbar({ onSearchClick }: NavbarProps) {
   const [user, setUser] = useState<SupabaseUser | null>(null);
+  const [isAdminSession, setIsAdminSession] = useState(false);
+  const [adminSessionChecked, setAdminSessionChecked] = useState(false);
+  const [authSessionChecked, setAuthSessionChecked] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [showMessageToast, setShowMessageToast] = useState(false);
   const previousUnreadCount = useRef(0);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => setUser(data.user));
-
+    let cancelled = false;
+    let authStateChanged = false;
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      authStateChanged = true;
       const nextUser = session?.user ?? null;
       setUser(nextUser);
+      setAuthSessionChecked(true);
       if (!nextUser) {
         setUnreadMessages(0);
         setShowMessageToast(false);
         previousUnreadCount.current = 0;
       }
     });
-    return () => subscription.unsubscribe();
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (error) console.error("Failed to load current session:", error);
+        if (!cancelled) {
+          if (!authStateChanged) setUser(data.session?.user ?? null);
+          setAuthSessionChecked(true);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          console.error("Failed to load current session:", error);
+          setAuthSessionChecked(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkAdminSession = async () => {
+      try {
+        const response = await fetch("/api/admin/verify", {
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          throw new Error("ไม่สามารถตรวจสอบสถานะผู้ดูแลระบบได้");
+        }
+        const result: { verified?: boolean } = await response.json();
+        if (!cancelled) setIsAdminSession(result.verified === true);
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to check admin navbar access:", error);
+          setIsAdminSession(false);
+        }
+      } finally {
+        if (!cancelled) setAdminSessionChecked(true);
+      }
+    };
+
+    void checkAdminSession();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     const userId = user?.id;
-    if (!userId) {
+    if (!userId || isAdminSession) {
       previousUnreadCount.current = 0;
       return;
     }
@@ -118,11 +170,13 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [user?.id]);
+  }, [user?.id, isAdminSession]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
   };
+
+  if (isAdminSession) return <AdminNavbar onSearchClick={onSearchClick} />;
 
   return (
     <header className="w-full border-b border-gray-600/70 bg-[#1e2227]/95 backdrop-blur-sm sticky top-0 z-50">
@@ -177,8 +231,6 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
               <span className="hidden sm:inline">ค้นหา</span>
             </button>
           )}
-          <AdminReturnLink />
-
           {user ? (
             <>
               <Link
@@ -197,6 +249,8 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
               </button>
             </>
           ) : (
+            authSessionChecked &&
+            adminSessionChecked && (
             <>
               <Link href="/Login" className="px-3 py-1.5 text-xs text-gray-200 border border-gray-500 rounded-md hover:border-gray-300">
                 เข้าสู่ระบบ
@@ -205,6 +259,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
                 สมัครสมาชิก
               </Link>
             </>
+            )
           )}
         </div>
       </div>

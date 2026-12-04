@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Shield,
   BookOpen,
   Users,
   MessageSquareWarning,
@@ -13,11 +12,16 @@ import {
   XCircle,
   Trash2,
   ExternalLink,
-  LogOut,
   Search,
   Send,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import AdminNavbar from "@/components/AdminNavbar";
+import ExpandableSynopsis from "@/components/ExpandableSynopsis";
+import {
+  formatTicketRequestDetails,
+  parseTicketRequestDetails,
+  ticketRequestLabelFromTitle,
+} from "@/lib/ticketRequests";
 
 type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -117,6 +121,11 @@ type ActionModalState =
   | {
       mode: "delete_comment";
       comment: CommentRow;
+    }
+  | {
+      mode: "respond_ticket";
+      ticket: TicketRow;
+      decision: "approve" | "reject" | null;
     }
   | null;
 
@@ -286,7 +295,9 @@ export default function AdminDashboardPage() {
         : actionModal.mode === "reject_chapter" ||
             actionModal.mode === "delete_chapter"
           ? actionModal.chapter.id
-          : actionModal.comment.id;
+          : actionModal.mode === "respond_ticket"
+            ? actionModal.ticket.id
+            : actionModal.comment.id;
     setBusyId(targetId);
 
     try {
@@ -330,6 +341,32 @@ export default function AdminDashboardPage() {
           type: "success",
           text: `ลบเรื่อง "${actionModal.novel.title}" และส่งข้อความแจ้งเตือนเจ้าของผลงานแล้ว`,
         });
+      } else if (actionModal.mode === "respond_ticket") {
+        if (actionModal.decision) {
+          await requestAdminApi({
+            action: "process_ticket_request",
+            ticketId: actionModal.ticket.id,
+            decision: actionModal.decision,
+            note: trimmedNote,
+          });
+          setFeedback({
+            type: "success",
+            text:
+              actionModal.decision === "approve"
+                ? `ดำเนินการตามคำขอและปิด Ticket "${actionModal.ticket.title}" แล้ว`
+                : `ปฏิเสธคำขอและปิด Ticket "${actionModal.ticket.title}" แล้ว`,
+          });
+        } else {
+          await requestAdminApi({
+            action: "reply_ticket",
+            ticketId: actionModal.ticket.id,
+            note: trimmedNote,
+          });
+          setFeedback({
+            type: "success",
+            text: `ตอบกลับและปิด Ticket "${actionModal.ticket.title}" แล้ว`,
+          });
+        }
       } else {
         await requestAdminApi({
           action: "delete_comment",
@@ -410,68 +447,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="min-h-screen bg-[#181c22] text-white font-sans">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 bg-[#1e2227]/95 backdrop-blur border-b border-gray-700/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6 text-[#f97316]" />
-            <div>
-              <h1 className="text-base sm:text-lg font-extrabold tracking-tight">
-                Origin<span className="text-[#FFEBCD]">TOON</span>{" "}
-                <span className="text-[#f97316]">ADMIN</span>
-              </h1>
-              <p className="text-[11px] text-gray-400">
-                ระบบจัดการอนุมัตินิยาย สมาชิก และข้อความแจ้งเตือน
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Link
-              href="/"
-              className="px-3 py-1.5 rounded-md bg-[#2a303a] hover:bg-[#353d49] text-xs font-semibold text-gray-200 transition"
-            >
-              กลับหน้าหลัก
-            </Link>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const response = await fetch("/api/admin/logout", {
-                    method: "POST",
-                  });
-                  if (!response.ok) {
-                    throw new Error("ออกจากระบบผู้ดูแลระบบไม่สำเร็จ");
-                  }
-
-                  const {
-                    data: { session },
-                    error: sessionError,
-                  } = await supabase.auth.getSession();
-                  if (sessionError) throw sessionError;
-                  if (session) {
-                    const { error } = await supabase.auth.signOut();
-                    if (error) throw error;
-                  }
-                  router.replace("/Login");
-                } catch (error) {
-                  setFeedback({
-                    type: "error",
-                    text:
-                      error instanceof Error
-                        ? error.message
-                        : "ออกจากระบบไม่สำเร็จ",
-                  });
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-950/70 hover:bg-red-900 border border-red-800 text-xs font-semibold text-red-200 transition cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>ออกจากระบบ</span>
-            </button>
-          </div>
-        </div>
-      </header>
+      <AdminNavbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* สรุปตัวเลขสำคัญ */}
@@ -688,9 +664,10 @@ export default function AdminDashboardPage() {
                           </p>
 
                           {novel.synopsis && (
-                            <p className="text-xs text-gray-400 line-clamp-2 max-w-3xl">
-                              {novel.synopsis}
-                            </p>
+                            <ExpandableSynopsis
+                              text={novel.synopsis}
+                              className="max-w-3xl text-xs text-gray-400"
+                            />
                           )}
                         </div>
 
@@ -887,7 +864,13 @@ export default function AdminDashboardPage() {
                     ยังไม่มีรายการคำขอหรือข้อความแจ้งเตือน
                   </div>
                 ) : (
-                  tickets.map((t) => (
+                  tickets.map((t) => {
+                    const ticketRequest =
+                      t.type === "general"
+                        ? parseTicketRequestDetails(t.details)
+                        : null;
+                    const requestLabel = ticketRequestLabelFromTitle(t.title);
+                    return (
                     <div
                       key={t.id}
                       className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 space-y-2"
@@ -895,7 +878,7 @@ export default function AdminDashboardPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="px-2 py-0.5 rounded bg-gray-700 text-[11px] font-semibold">
-                            {t.type}
+                            {requestLabel || t.type}
                           </span>
                           <h3 className="text-sm font-bold text-white">
                             {t.title}
@@ -908,7 +891,11 @@ export default function AdminDashboardPage() {
                       </div>
 
                       {t.details && (
-                        <p className="text-xs text-gray-300">{t.details}</p>
+                        <p className="whitespace-pre-wrap break-words text-xs text-gray-300">
+                          {ticketRequest
+                            ? formatTicketRequestDetails(ticketRequest)
+                            : t.details}
+                        </p>
                       )}
 
                       {t.admin_note && (
@@ -919,8 +906,62 @@ export default function AdminDashboardPage() {
                           {t.admin_note}
                         </div>
                       )}
+
+                      {t.type === "general" && t.status === "pending" && (
+                        <div className="flex flex-wrap justify-end gap-2">
+                          {ticketRequest && requestLabel ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket: t,
+                                    decision: "approve",
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600"
+                              >
+                                ดำเนินการและปิด
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket: t,
+                                    decision: "reject",
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-600"
+                              >
+                                ปฏิเสธคำขอ
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({
+                                  mode: "respond_ticket",
+                                  ticket: t,
+                                  decision: null,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#f97316] px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-600"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              ตอบกลับและปิด Ticket
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </section>
             )}
@@ -1038,10 +1079,25 @@ export default function AdminDashboardPage() {
                 `ยืนยันลบนิยายเรื่อง: ${actionModal.novel.title}`}
               {actionModal.mode === "delete_comment" &&
                 "ยืนยันลบความคิดเห็นที่ไม่เหมาะสม"}
+              {actionModal.mode === "respond_ticket" &&
+                actionModal.decision === "approve" &&
+                `ดำเนินการคำขอ: ${actionModal.ticket.title}`}
+              {actionModal.mode === "respond_ticket" &&
+                actionModal.decision === "reject" &&
+                `ปฏิเสธคำขอ: ${actionModal.ticket.title}`}
+              {actionModal.mode === "respond_ticket" &&
+                actionModal.decision === null &&
+                `ตอบกลับ Ticket: ${actionModal.ticket.title}`}
             </h2>
 
             <p className="text-xs text-gray-300">
-              ข้อความนี้จะถูกส่งไปยังกล่องแจ้งเตือนของเจ้าของผลงาน/ผู้ใช้แบบทางเดียวเพื่อให้ทราบเหตุผล
+              {actionModal.mode === "respond_ticket"
+                ? actionModal.decision === "approve"
+                  ? "ระบบจะดำเนินการตามคำขอและปิด Ticket เมื่อสำเร็จ"
+                  : actionModal.decision === "reject"
+                    ? "คำขอจะถูกปฏิเสธและปิด Ticket โดยไม่มีการเปลี่ยนแปลงข้อมูล"
+                    : "ข้อความนี้จะถูกส่งไปยัง Ticket ของผู้ใช้และเปลี่ยนสถานะเป็นปิดแล้ว"
+                : "ข้อความนี้จะถูกส่งไปยังกล่องแจ้งเตือนของเจ้าของผลงาน/ผู้ใช้แบบทางเดียวเพื่อให้ทราบเหตุผล"}
             </p>
 
             <form onSubmit={handleConfirmActionWithNote} className="space-y-3">
@@ -1050,16 +1106,28 @@ export default function AdminDashboardPage() {
                   htmlFor="admin-reason"
                   className="block text-xs font-semibold text-gray-200 mb-1"
                 >
-                  ระบุเหตุผลจากแอดมิน *
+                  {actionModal.mode === "respond_ticket" &&
+                  actionModal.decision === "reject"
+                    ? "เหตุผลที่ปฏิเสธ *"
+                    : actionModal.mode === "respond_ticket"
+                    ? "ข้อความจากทีมงาน *"
+                    : "ระบุเหตุผลจากแอดมิน *"}
                 </label>
                 <textarea
                   id="admin-reason"
                   rows={3}
                   required
+                  maxLength={2000}
                   autoFocus
                   value={reasonNote}
                   onChange={(e) => setReasonNote(e.target.value)}
-                  placeholder="เช่น เนื้อหาละเมิดลิขสิทธิ์ / ใช้คำไม่เหมาะสม / ข้อมูลไม่ครบถ้วน..."
+                  placeholder={
+                    actionModal.mode === "respond_ticket"
+                      ? actionModal.decision === "reject"
+                        ? "ระบุเหตุผลที่ไม่สามารถดำเนินการตามคำขอได้..."
+                        : "พิมพ์ข้อความแจ้งผลหรือคำตอบให้ผู้ใช้..."
+                      : "เช่น เนื้อหาละเมิดลิขสิทธิ์ / ใช้คำไม่เหมาะสม / ข้อมูลไม่ครบถ้วน..."
+                  }
                   className="w-full rounded-lg bg-[#0f172a] border border-gray-600 p-2.5 text-sm text-white outline-none focus:border-[#f97316]"
                 />
               </div>
@@ -1080,7 +1148,15 @@ export default function AdminDashboardPage() {
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
-                    {busyId ? "กำลังดำเนินการ..." : "ยืนยันและส่งข้อความแจ้งเตือน"}
+                    {busyId
+                      ? "กำลังดำเนินการ..."
+                      : actionModal.mode === "respond_ticket"
+                        ? actionModal.decision === "approve"
+                          ? "ดำเนินการและปิด Ticket"
+                          : actionModal.decision === "reject"
+                            ? "ปฏิเสธและปิด Ticket"
+                            : "ส่งคำตอบและปิด Ticket"
+                        : "ยืนยันและส่งข้อความแจ้งเตือน"}
                   </span>
                 </button>
               </div>
