@@ -189,15 +189,11 @@ function ManageChaptersPageContent() {
 
     setSaving(true);
     try {
-      const editedChapter = editingId
-        ? chapters.find((chapter) => chapter.id === editingId)
-        : undefined;
-      const remainsApproved = editedChapter?.approval_status === "approved";
       const chapterValues = {
         chapter_number: parsedChapterNumber,
         title: title.trim() || null,
         content,
-        approval_status: remainsApproved ? "approved" as const : "pending" as const,
+        approval_status: "pending" as const,
         published_at: new Date().toISOString(),
       };
 
@@ -230,9 +226,7 @@ function ManageChaptersPageContent() {
       setChapters(updatedChapters);
       setSuccessMessage(
         editingId
-          ? remainsApproved
-            ? "บันทึกการแก้ไขตอนและเผยแพร่ทันทีแล้ว"
-            : "ส่งการแก้ไขตอนให้แอดมินตรวจสอบแล้ว"
+          ? "ส่งการแก้ไขตอนให้แอดมินตรวจสอบแล้ว"
           : "ส่งตอนใหม่ให้แอดมินตรวจสอบแล้ว"
       );
       setEditingId(null);

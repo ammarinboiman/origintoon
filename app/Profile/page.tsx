@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import Footer from "@/components/Footer";
 import {
@@ -832,11 +833,14 @@ function ProfilePageContent({
 
             <div className="bg-[#303a46] rounded-2xl p-4 sm:p-6">
               <div className="flex items-center gap-4">
-                <div className="w-[72px] h-[72px] sm:w-[85px] sm:h-[85px] rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
+                <div className="relative w-[72px] h-[72px] sm:w-[85px] sm:h-[85px] rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
                   {isSafeUrl(member.avatarUrl) ? (
-                    <img
+                    <Image
                       src={member.avatarUrl}
                       alt={member.username}
+                      fill
+                      unoptimized
+                      sizes="85px"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -893,11 +897,14 @@ function ProfilePageContent({
 
           <div className="bg-[#303a46] rounded-xl p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row gap-5">
-              <div className="w-full sm:w-[190px] aspect-[0.86] bg-[#596675] rounded-lg shrink-0 overflow-hidden flex items-center justify-center">
+              <div className="relative w-full sm:w-[190px] aspect-[0.86] bg-[#596675] rounded-lg shrink-0 overflow-hidden flex items-center justify-center">
                 {isSafeUrl(member.avatarUrl) ? (
-                  <img
+                  <Image
                     src={member.avatarUrl}
                     alt={member.username}
+                    fill
+                    unoptimized
+                    sizes="(max-width: 640px) 100vw, 190px"
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -1201,9 +1208,12 @@ function ProfilePageContent({
                     className="relative col-start-1 row-start-1 block aspect-[3/4] w-full overflow-hidden rounded-md bg-[#d8d8d8]"
                   >
                     {isSafeUrl(novel.coverUrl) && (
-                      <img
+                      <Image
                         src={novel.coverUrl}
                         alt={novel.title}
+                        fill
+                        unoptimized
+                        sizes="120px"
                         className="w-full h-full object-cover"
                       />
                     )}
@@ -1363,11 +1373,14 @@ function ProfilePageContent({
                       href={`/Novels/${novel.id}`}
                       className="group mx-auto min-w-0 w-full max-w-[112px]"
                     >
-                      <div className="aspect-[0.75] overflow-hidden rounded-md bg-[#596675]">
+                      <div className="relative aspect-[0.75] overflow-hidden rounded-md bg-[#596675]">
                         {isSafeUrl(novel.coverUrl) && (
-                          <img
+                          <Image
                             src={novel.coverUrl}
                             alt={novel.title}
+                            fill
+                            unoptimized
+                            sizes="112px"
                             className="h-full w-full object-cover transition group-hover:scale-105"
                           />
                         )}

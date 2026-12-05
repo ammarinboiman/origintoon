@@ -21,7 +21,7 @@ type AdminAction =
       action: "process_ticket_request";
       ticketId: string;
       decision: "approve" | "reject";
-      note: string;
+      note: string | null;
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,6 +38,14 @@ function actionNote(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 && trimmed.length <= 2000 ? trimmed : null;
+}
+
+function optionalActionNote(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length > 2000) return undefined;
+  return trimmed || null;
 }
 
 function firstRelation<T>(value: T | T[] | null): T | null {
@@ -113,11 +121,12 @@ function parseAction(value: unknown): AdminAction | null {
     }
     case "process_ticket_request": {
       const ticketId = nonEmptyString(value.ticketId);
-      const note = actionNote(value.note);
+      const note = optionalActionNote(value.note);
       const decision = value.decision;
       return ticketId &&
-        note &&
-        (decision === "approve" || decision === "reject")
+        note !== undefined &&
+        (decision === "approve" || decision === "reject") &&
+        (decision === "approve" || note !== null)
         ? { action: value.action, ticketId, decision, note }
         : null;
     }

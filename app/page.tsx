@@ -66,7 +66,6 @@ export default function HomePage() {
   // รายการนิยายตามแท็บ + หน้า
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
 
     const status = activeTab === "all" ? undefined : activeTab;
     Promise.all([
@@ -110,8 +109,17 @@ export default function HomePage() {
   const totalPages = Math.max(1, Math.ceil(totalCount / ITEMS_PER_PAGE));
 
   const handleTabChange = (tab: TabStatus) => {
+    if (tab === activeTab && currentPage === 1) return;
+    setLoading(true);
     setActiveTab(tab);
     setCurrentPage(1);
+  };
+
+  const handlePageChange = (page: number) => {
+    const nextPage = Math.max(1, Math.min(totalPages, page));
+    if (nextPage === currentPage) return;
+    setLoading(true);
+    setCurrentPage(nextPage);
   };
 
   return (
@@ -169,7 +177,7 @@ export default function HomePage() {
         {/* Novel Grid */}
         <section className="relative mx-auto flex items-center">
           <button
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            onClick={() => handlePageChange(currentPage - 1)}
             disabled={currentPage === 1}
             aria-label="หน้าก่อนหน้า"
             className="hidden sm:flex disabled:opacity-25"
@@ -196,7 +204,7 @@ export default function HomePage() {
           </div>
 
           <button
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            onClick={() => handlePageChange(currentPage + 1)}
             disabled={currentPage === totalPages}
             aria-label="หน้าถัดไป"
             className="hidden sm:flex disabled:opacity-25"

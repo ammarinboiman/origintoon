@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Shield, X } from "lucide-react";
@@ -36,8 +36,26 @@ async function clearAdminSession() {
   }
 }
 
+function subscribeToAdminFlow(onStoreChange: () => void) {
+  window.addEventListener("popstate", onStoreChange);
+  return () => window.removeEventListener("popstate", onStoreChange);
+}
+
+function getAdminFlowSnapshot() {
+  return new URLSearchParams(window.location.search).get("admin_required") === "1";
+}
+
+function getServerAdminFlowSnapshot() {
+  return false;
+}
+
 export default function LoginPage() {
   const router = useRouter();
+  const isAdminFlow = useSyncExternalStore(
+    subscribeToAdminFlow,
+    getAdminFlowSnapshot,
+    getServerAdminFlowSnapshot
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -53,21 +71,17 @@ export default function LoginPage() {
 
   // State สำหรับ Modal OnlyDEV
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [adminPromptDismissed, setAdminPromptDismissed] = useState(false);
+  const isAdminModalVisible =
+    isAdminModalOpen || (isAdminFlow && !adminPromptDismissed);
   const [adminCode, setAdminCode] = useState("");
   const [adminError, setAdminError] = useState("");
   const [adminLoading, setAdminLoading] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    if (getAdminFlowSnapshot()) return;
 
-    // ถูก proxy.ts ส่งมาจาก /Admin (ยังไม่มี cookie รหัสแอดมิน)
-    // เปิด modal ใส่รหัสทันที และไม่เด้งไป /Profile แม้ล็อกอินอยู่แล้ว
-    const isAdminFlow =
-      new URLSearchParams(window.location.search).get("admin_required") === "1";
-    if (isAdminFlow) {
-      setIsAdminModalOpen(true);
-      return;
-    }
+    let cancelled = false;
 
     const checkExistingSession = async () => {
       const {
@@ -89,7 +103,7 @@ export default function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [isAdminFlow, router]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -151,11 +165,13 @@ export default function LoginPage() {
   const handleOpenAdminModal = () => {
     setAdminCode("");
     setAdminError("");
+    setAdminPromptDismissed(false);
     setIsAdminModalOpen(true);
   };
 
   const handleCloseAdminModal = () => {
     if (adminLoading) return;
+    setAdminPromptDismissed(true);
     setIsAdminModalOpen(false);
     setAdminCode("");
     setAdminError("");
@@ -186,6 +202,7 @@ export default function LoginPage() {
         return;
       }
 
+      setAdminPromptDismissed(true);
       setIsAdminModalOpen(false);
       setAdminCode("");
       router.push("/Admin");
@@ -372,7 +389,7 @@ export default function LoginPage() {
       <Footer />
 
       {/* Modal ใส่รหัสช่องเดียวสำหรับเข้าหน้าแอดมิน */}
-      {isAdminModalOpen && (
+      {isAdminModalVisible && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
           onClick={handleCloseAdminModal}

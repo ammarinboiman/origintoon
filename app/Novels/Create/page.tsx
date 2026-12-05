@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Library, Mail, UserRound } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -276,9 +277,12 @@ export default function CreateNovelPage() {
 
             <div className="relative h-64 w-48 overflow-hidden rounded-lg bg-white shadow-inner border border-gray-300 flex items-center justify-center">
               {activeImageSrc ? (
-                <img
+                <Image
                   src={activeImageSrc}
                   alt="ตัวอย่างหน้าปกนิยาย"
+                  fill
+                  unoptimized
+                  sizes="192px"
                   className="h-full w-full object-cover"
                   onError={() => {
                     if (!previewUrl?.startsWith("blob:")) {

@@ -279,7 +279,10 @@ export default function AdminDashboardPage() {
     if (!actionModal) return;
 
     const trimmedNote = reasonNote.trim();
-    if (!trimmedNote) {
+    const approvalMessageIsOptional =
+      actionModal.mode === "respond_ticket" &&
+      actionModal.decision === "approve";
+    if (!trimmedNote && !approvalMessageIsOptional) {
       setFeedback({
         type: "error",
         text: "กรุณาระบุเหตุผลเพื่อส่งแจ้งเตือนไปยังผู้ใช้งาน",
@@ -465,15 +468,15 @@ export default function AdminDashboardPage() {
             </p>
           </div>
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
-            <p className="text-xs text-gray-400">นิยายทั้งหมดในระบบ</p>
-            <p className="text-2xl font-extrabold text-white mt-1">
-              {novels.length}
-            </p>
-          </div>
-          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
             <p className="text-xs text-gray-400">คำขอ / Tickets ค้างตรวจ</p>
             <p className="text-2xl font-extrabold text-amber-400 mt-1">
               {pendingTicketsCount}
+            </p>
+          </div>
+          <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
+            <p className="text-xs text-gray-400">นิยายทั้งหมดในระบบ</p>
+            <p className="text-2xl font-extrabold text-white mt-1">
+              {novels.length}
             </p>
           </div>
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
@@ -531,7 +534,7 @@ export default function AdminDashboardPage() {
               }`}
             >
               <BookOpen className="w-4 h-4" />
-              <span>อนุมัติ / จัดการตอน ({pendingChaptersCount})</span>
+              <span>คิวอนุมัติตอน ({pendingChaptersCount})</span>
             </button>
 
             <button
@@ -544,7 +547,7 @@ export default function AdminDashboardPage() {
               }`}
             >
               <Ticket className="w-4 h-4" />
-              <span>ประวัติคำขอ / แจ้งเตือน ({tickets.length})</span>
+              <span>คำขอ / แจ้งเตือน (รอตรวจ {pendingTicketsCount})</span>
             </button>
 
             <button
@@ -870,6 +873,18 @@ export default function AdminDashboardPage() {
                         ? parseTicketRequestDetails(t.details)
                         : null;
                     const requestLabel = ticketRequestLabelFromTitle(t.title);
+                    const ticketStatusLabel =
+                      t.status === "pending"
+                        ? "รอดำเนินการ"
+                        : t.status === "approved"
+                          ? "ดำเนินการแล้ว"
+                          : "ปฏิเสธแล้ว";
+                    const ticketStatusClass =
+                      t.status === "pending"
+                        ? "border-amber-700 bg-amber-950 text-amber-300"
+                        : t.status === "approved"
+                          ? "border-green-700 bg-green-950 text-green-300"
+                          : "border-red-700 bg-red-950 text-red-300";
                     return (
                     <div
                       key={t.id}
@@ -878,7 +893,12 @@ export default function AdminDashboardPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="px-2 py-0.5 rounded bg-gray-700 text-[11px] font-semibold">
-                            {requestLabel || t.type}
+                            {requestLabel ? `คำขอ: ${requestLabel}` : t.type}
+                          </span>
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${ticketStatusClass}`}
+                          >
+                            {ticketStatusLabel}
                           </span>
                           <h3 className="text-sm font-bold text-white">
                             {t.title}
@@ -1093,7 +1113,7 @@ export default function AdminDashboardPage() {
             <p className="text-xs text-gray-300">
               {actionModal.mode === "respond_ticket"
                 ? actionModal.decision === "approve"
-                  ? "ระบบจะดำเนินการตามคำขอและปิด Ticket เมื่อสำเร็จ"
+                  ? "ระบบจะดำเนินการตามคำขอและปิด Ticket เมื่อสำเร็จ ข้อความถึงผู้ใช้ไม่บังคับ"
                   : actionModal.decision === "reject"
                     ? "คำขอจะถูกปฏิเสธและปิด Ticket โดยไม่มีการเปลี่ยนแปลงข้อมูล"
                     : "ข้อความนี้จะถูกส่งไปยัง Ticket ของผู้ใช้และเปลี่ยนสถานะเป็นปิดแล้ว"
@@ -1109,6 +1129,9 @@ export default function AdminDashboardPage() {
                   {actionModal.mode === "respond_ticket" &&
                   actionModal.decision === "reject"
                     ? "เหตุผลที่ปฏิเสธ *"
+                    : actionModal.mode === "respond_ticket" &&
+                      actionModal.decision === "approve"
+                    ? "ข้อความจากทีมงาน (ไม่บังคับ)"
                     : actionModal.mode === "respond_ticket"
                     ? "ข้อความจากทีมงาน *"
                     : "ระบุเหตุผลจากแอดมิน *"}
@@ -1116,7 +1139,10 @@ export default function AdminDashboardPage() {
                 <textarea
                   id="admin-reason"
                   rows={3}
-                  required
+                  required={
+                    actionModal.mode !== "respond_ticket" ||
+                    actionModal.decision !== "approve"
+                  }
                   maxLength={2000}
                   autoFocus
                   value={reasonNote}
@@ -1125,6 +1151,8 @@ export default function AdminDashboardPage() {
                     actionModal.mode === "respond_ticket"
                       ? actionModal.decision === "reject"
                         ? "ระบุเหตุผลที่ไม่สามารถดำเนินการตามคำขอได้..."
+                        : actionModal.decision === "approve"
+                        ? "เว้นว่างได้ หากไม่มีข้อความเพิ่มเติม..."
                         : "พิมพ์ข้อความแจ้งผลหรือคำตอบให้ผู้ใช้..."
                       : "เช่น เนื้อหาละเมิดลิขสิทธิ์ / ใช้คำไม่เหมาะสม / ข้อมูลไม่ครบถ้วน..."
                   }

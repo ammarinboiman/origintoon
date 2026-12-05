@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { UserRound, Library, Mail } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -279,11 +280,14 @@ export default function EditProfilePage() {
           className="space-y-5 rounded-2xl border border-gray-600/70 bg-[#303a46] p-6"
         >
           <div className="flex items-center gap-4">
-            <div className="w-20 h-20 rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
+            <div className="relative w-20 h-20 rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
               {previewUrl ? (
-                <img
+                <Image
                   src={previewUrl}
                   alt="ตัวอย่างรูปโปรไฟล์"
+                  fill
+                  unoptimized
+                  sizes="80px"
                   className="w-full h-full object-cover"
                 />
               ) : (
