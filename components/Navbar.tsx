@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell, LogOut, Mail, Menu, Search, User, X } from "lucide-react";
-import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 import AdminNavbar from "@/components/AdminNavbar";
@@ -13,15 +12,13 @@ interface NavbarProps {
 }
 
 export default function Navbar({ onSearchClick }: NavbarProps) {
-  const pathname = usePathname();
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [isAdminSession, setIsAdminSession] = useState(false);
   const [adminSessionChecked, setAdminSessionChecked] = useState(false);
   const [authSessionChecked, setAuthSessionChecked] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [showMessageToast, setShowMessageToast] = useState(false);
-  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
-  const menuOpen = openMenuPath === pathname;
+  const [menuOpen, setMenuOpen] = useState(false);
   const previousUnreadCount = useRef(0);
 
   useEffect(() => {
@@ -271,7 +268,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
           aria-label={menuOpen ? "ปิดเมนู" : "เปิดเมนู"}
           aria-expanded={menuOpen}
           aria-controls="navbar-menu"
-          onClick={() => setOpenMenuPath(menuOpen ? null : pathname)}
+          onClick={() => setMenuOpen((open) => !open)}
           className="rounded-md p-2 text-gray-200 transition hover:bg-white/10 sm:hidden"
         >
           {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -287,7 +284,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
                 href="/messages"
                 aria-label={`กล่องข้อความ${unreadMessages ? ` มีข้อความใหม่ ${unreadMessages} รายการ` : ""}`}
                 onClick={() => {
-                  setOpenMenuPath(null);
+                  setMenuOpen(false);
                   setShowMessageToast(false);
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
@@ -305,7 +302,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
               <button
                 type="button"
                 onClick={() => {
-                  setOpenMenuPath(null);
+                  setMenuOpen(false);
                   onSearchClick();
                 }}
                 className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-gray-200 transition hover:bg-white/10"
@@ -318,7 +315,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
               <>
                 <Link
                   href="/Profile"
-                  onClick={() => setOpenMenuPath(null)}
+                  onClick={() => setMenuOpen(false)}
                   className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
                 >
                   <User className="h-4 w-4" />
@@ -327,7 +324,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setOpenMenuPath(null);
+                    setMenuOpen(false);
                     void handleLogout();
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-gray-200 transition hover:bg-white/10 hover:text-red-300"
@@ -342,14 +339,14 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
                 <>
                   <Link
                     href="/Login"
-                    onClick={() => setOpenMenuPath(null)}
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
                   >
                     เข้าสู่ระบบ
                   </Link>
                   <Link
                     href="/Register"
-                    onClick={() => setOpenMenuPath(null)}
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
                   >
                     สมัครสมาชิก
