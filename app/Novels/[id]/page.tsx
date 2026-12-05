@@ -302,22 +302,23 @@ function NovelDetailContent() {
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col justify-center">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded-full border px-3 py-1 text-xs font-medium ${STATUS_STYLES[novel.status]}`}
-              >
-                {STATUS_LABEL[novel.status]}
-              </span>
-              {novel.is_nsfw && (
-                <span className="rounded-full border border-rose-400/20 bg-rose-400/10 px-3 py-1 text-xs font-semibold text-rose-200">
-                  18+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="min-w-0 text-xl font-extrabold leading-tight text-white sm:text-2xl lg:text-3xl">
+                {novel.title}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-medium ${STATUS_STYLES[novel.status]}`}
+                >
+                  {STATUS_LABEL[novel.status]}
                 </span>
-              )}
+                {novel.is_nsfw && (
+                  <span className="rounded-full border border-rose-400/20 bg-rose-400/10 px-3 py-1 text-xs font-semibold text-rose-200">
+                    18+
+                  </span>
+                )}
+              </div>
             </div>
-
-            <h1 className="mt-4 text-xl font-extrabold leading-tight text-white sm:text-2xl lg:text-3xl">
-              {novel.title}
-            </h1>
             {(novel.author || provider?.name) && (
               <div className="mt-2 space-y-1 text-sm text-gray-400">
                 {novel.author && (
