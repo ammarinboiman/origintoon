@@ -2,7 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bell, Search, User, LogOut, Mail, X } from "lucide-react";
+import { Bell, LogOut, Mail, Menu, Search, User, X } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 import AdminNavbar from "@/components/AdminNavbar";
@@ -12,12 +13,15 @@ interface NavbarProps {
 }
 
 export default function Navbar({ onSearchClick }: NavbarProps) {
+  const pathname = usePathname();
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [isAdminSession, setIsAdminSession] = useState(false);
   const [adminSessionChecked, setAdminSessionChecked] = useState(false);
   const [authSessionChecked, setAuthSessionChecked] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [showMessageToast, setShowMessageToast] = useState(false);
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
+  const menuOpen = openMenuPath === pathname;
   const previousUnreadCount = useRef(0);
 
   useEffect(() => {
@@ -180,7 +184,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
 
   return (
     <header className="w-full border-b border-gray-600/70 bg-[#1e2227]/95 backdrop-blur-sm sticky top-0 z-50">
-      <div className="px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
+      <div className="relative px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
         <Link href="/" className="flex items-center gap-1.5 sm:gap-2.5 group shrink-0">
           <div className="text-lg sm:text-2xl font-extrabold tracking-tight flex items-center">
             <span className="text-white">Origin</span>
@@ -202,7 +206,7 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
           </svg>
         </Link>
 
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <div className="hidden items-center gap-1.5 sm:flex sm:gap-3">
           {user && (
             <Link
               href="/messages"
@@ -262,6 +266,99 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
             )
           )}
         </div>
+        <button
+          type="button"
+          aria-label={menuOpen ? "ปิดเมนู" : "เปิดเมนู"}
+          aria-expanded={menuOpen}
+          aria-controls="navbar-menu"
+          onClick={() => setOpenMenuPath(menuOpen ? null : pathname)}
+          className="rounded-md p-2 text-gray-200 transition hover:bg-white/10 sm:hidden"
+        >
+          {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+        {menuOpen && (
+          <nav
+            id="navbar-menu"
+            aria-label="เมนูหลัก"
+            className="absolute right-3 top-full z-50 mt-2 min-w-48 rounded-lg border border-gray-700 bg-[#242930] p-2 shadow-xl sm:hidden"
+          >
+            {user && (
+              <Link
+                href="/messages"
+                aria-label={`กล่องข้อความ${unreadMessages ? ` มีข้อความใหม่ ${unreadMessages} รายการ` : ""}`}
+                onClick={() => {
+                  setOpenMenuPath(null);
+                  setShowMessageToast(false);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
+              >
+                <Mail className="h-4 w-4" />
+                <span className="flex-1">ข้อความ</span>
+                {unreadMessages > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white">
+                    {unreadMessages > 99 ? "99+" : unreadMessages}
+                  </span>
+                )}
+              </Link>
+            )}
+            {onSearchClick && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuPath(null);
+                  onSearchClick();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-gray-200 transition hover:bg-white/10"
+              >
+                <Search className="h-4 w-4" />
+                ค้นหา
+              </button>
+            )}
+            {user ? (
+              <>
+                <Link
+                  href="/Profile"
+                  onClick={() => setOpenMenuPath(null)}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
+                >
+                  <User className="h-4 w-4" />
+                  โปรไฟล์
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuPath(null);
+                    void handleLogout();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-gray-200 transition hover:bg-white/10 hover:text-red-300"
+                >
+                  <LogOut className="h-4 w-4" />
+                  ออกจากระบบ
+                </button>
+              </>
+            ) : (
+              authSessionChecked &&
+              adminSessionChecked && (
+                <>
+                  <Link
+                    href="/Login"
+                    onClick={() => setOpenMenuPath(null)}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
+                  >
+                    เข้าสู่ระบบ
+                  </Link>
+                  <Link
+                    href="/Register"
+                    onClick={() => setOpenMenuPath(null)}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-200 transition hover:bg-white/10"
+                  >
+                    สมัครสมาชิก
+                  </Link>
+                </>
+              )
+            )}
+          </nav>
+        )}
       </div>
       {showMessageToast && unreadMessages > 0 && (
         <div

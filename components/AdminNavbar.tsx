@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, Search, Shield } from "lucide-react";
+import { LogOut, Menu, Search, Shield, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 interface AdminNavbarProps {
@@ -13,6 +13,8 @@ interface AdminNavbarProps {
 export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
+  const menuOpen = openMenuPath === pathname;
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const [pendingRequestsCount, setPendingRequestsCount] = useState<number | null>(
@@ -106,13 +108,13 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
 
   return (
     <header className="sticky top-0 z-50 border-b border-gray-700/80 bg-[#1e2227]/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="relative mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Shield className="h-6 w-6 shrink-0 text-[#f97316]" />
           <div className="min-w-0">
-            <h1 className="whitespace-nowrap text-base font-extrabold tracking-tight sm:text-lg">
-              Origin<span className="text-[#FFEBCD]">TOON</span>{" "}
-              <span className="text-[#f97316]">ADMIN</span>
+            <h1 className="whitespace-nowrap text-sm font-extrabold tracking-tight sm:text-lg">
+              Origin<span className="text-[#FFEBCD]">TOON</span>
+              <span className="hidden text-[#f97316] sm:inline"> ADMIN</span>
             </h1>
             <p className="hidden text-[11px] text-gray-400 sm:block">
               ระบบจัดการอนุมัตินิยาย สมาชิก และข้อความแจ้งเตือน
@@ -120,20 +122,21 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {pathname !== "/" && (
             <Link
               href="/"
-              className="rounded-md bg-[#2a303a] px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-[#353d49]"
+              className="whitespace-nowrap rounded-md bg-[#2a303a] px-2.5 py-1.5 text-xs font-semibold text-gray-200 transition hover:bg-[#353d49] sm:px-3"
             >
-              กลับหน้าหลัก
+              <span className="sm:hidden">หน้าหลัก</span>
+              <span className="hidden sm:inline">กลับหน้าหลัก</span>
             </Link>
           )}
           {onSearchClick && (
             <button
               type="button"
               onClick={onSearchClick}
-              className="flex items-center gap-1 rounded-md border border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:border-gray-400"
+              className="hidden items-center gap-1 rounded-md border border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-200 transition hover:border-gray-400 sm:flex"
             >
               <Search className="h-3.5 w-3.5" />
               <span>ค้นหา</span>
@@ -152,10 +155,11 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
                   ? notificationError
                   : `${pendingRequestsCount ?? 0} คำขอรอดำเนินการ`
               }
-              className="flex items-center gap-1 rounded-md border border-orange-500/50 px-3 py-1.5 text-xs font-semibold text-orange-200 transition hover:border-orange-400 hover:bg-orange-500/10"
+              className="flex items-center gap-1 whitespace-nowrap rounded-md border border-orange-500/50 px-2.5 py-1.5 text-xs font-semibold text-orange-200 transition hover:border-orange-400 hover:bg-orange-500/10 sm:px-3"
             >
               <Shield className="h-3.5 w-3.5" />
-              กลับหน้าแอดมิน
+              <span className="sm:hidden">แอดมิน</span>
+              <span className="hidden sm:inline">กลับหน้าแอดมิน</span>
               {notificationError ? (
                 <span className="ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
                   !
@@ -177,9 +181,42 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
             className="flex items-center gap-1.5 rounded-md border border-red-800 bg-red-950/70 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-900 disabled:cursor-wait disabled:opacity-60"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>{logoutBusy ? "กำลังออก..." : "ออกจากระบบ"}</span>
+            <span className="hidden sm:inline">
+              {logoutBusy ? "กำลังออก..." : "ออกจากระบบ"}
+            </span>
+            <span className="sm:hidden">{logoutBusy ? "..." : "ออก"}</span>
           </button>
+          {onSearchClick && (
+            <button
+              type="button"
+              aria-label={menuOpen ? "ปิดเมนู" : "เปิดเมนู"}
+              aria-expanded={menuOpen}
+              aria-controls="admin-navbar-menu"
+              onClick={() => setOpenMenuPath(menuOpen ? null : pathname)}
+              className="rounded-md p-2 text-gray-200 transition hover:bg-white/10 sm:hidden"
+            >
+              {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          )}
         </div>
+        {menuOpen && onSearchClick && (
+          <div
+            id="admin-navbar-menu"
+            className="absolute right-3 top-full z-50 mt-2 min-w-40 rounded-lg border border-gray-700 bg-[#242930] p-2 shadow-xl sm:hidden"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenuPath(null);
+                onSearchClick();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-gray-200 transition hover:bg-white/10"
+            >
+              <Search className="h-4 w-4" />
+              ค้นหา
+            </button>
+          </div>
+        )}
       </div>
       {logoutError && (
         <p role="alert" className="mx-auto max-w-7xl px-4 pb-2 text-xs text-rose-300 sm:px-6">
