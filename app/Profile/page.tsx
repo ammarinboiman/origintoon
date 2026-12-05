@@ -839,6 +839,7 @@ function ProfilePageContent({
                       src={member.avatarUrl}
                       alt={member.username}
                       fill
+                      loading="eager"
                       unoptimized
                       sizes="85px"
                       className="w-full h-full object-cover"
@@ -903,6 +904,7 @@ function ProfilePageContent({
                     src={member.avatarUrl}
                     alt={member.username}
                     fill
+                    loading="eager"
                     unoptimized
                     sizes="(max-width: 640px) 100vw, 190px"
                     className="w-full h-full object-cover"
@@ -1201,11 +1203,11 @@ function ProfilePageContent({
               currentNovels.map((novel) => (
                 <article
                   key={novel.id}
-                  className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] gap-3 rounded-lg border border-gray-600/70 bg-[#242930] p-2 sm:grid-cols-[120px_minmax(0,1fr)] lg:grid-cols-[84px_minmax(0,1fr)]"
+                  className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] gap-3 rounded-lg border border-gray-600/70 bg-[#242930] p-3 sm:grid-cols-[120px_minmax(0,1fr)] lg:grid-cols-[84px_minmax(0,1fr)]"
                 >
                   <Link
                     href={`/Novels/${novel.id}`}
-                    className="relative col-start-1 row-start-1 block aspect-[3/4] w-full overflow-hidden rounded-md bg-[#d8d8d8]"
+                    className="relative col-start-1 row-start-1 block aspect-[3/4] w-full self-start overflow-hidden rounded-md bg-[#d8d8d8]"
                   >
                     {isSafeUrl(novel.coverUrl) && (
                       <Image
@@ -1222,7 +1224,7 @@ function ProfilePageContent({
                   <div className="col-start-2 row-start-1 flex min-w-0 flex-col">
                     <Link
                       href={`/Novels/${novel.id}`}
-                      className="font-bold text-sm sm:text-lg leading-snug mb-4 hover:text-[#f97316] transition-colors w-fit"
+                      className="font-bold text-sm sm:text-lg leading-snug mb-1 hover:text-[#f97316] transition-colors w-fit"
                     >
                       {novel.title}
                     </Link>
@@ -1231,7 +1233,7 @@ function ProfilePageContent({
                       ผู้เขียน: {novel.author}
                     </p>
 
-                    <p className="mt-2 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
                       <span className="text-gray-400">สถานะ:</span>
                       <span
                         className={`font-semibold ${
@@ -1259,12 +1261,12 @@ function ProfilePageContent({
                       )}
                     </p>
 
-                    <p className="mt-2 flex items-center gap-1 text-xs text-green-400">
+                    <p className="mt-1 flex items-center gap-1 text-xs text-green-400">
                       <AtSign className="h-3 w-3 shrink-0" />
                       <span className="truncate">{novel.providerName}</span>
                     </p>
 
-                    <p className="text-xs sm:text-sm mt-auto pt-5">
+                    <p className="mt-2 text-xs sm:text-sm">
                       Chapter : {novel.chapterCount}
                     </p>
 

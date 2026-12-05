@@ -286,6 +286,7 @@ export default function EditProfilePage() {
                   src={previewUrl}
                   alt="ตัวอย่างรูปโปรไฟล์"
                   fill
+                  loading="eager"
                   unoptimized
                   sizes="80px"
                   className="w-full h-full object-cover"
