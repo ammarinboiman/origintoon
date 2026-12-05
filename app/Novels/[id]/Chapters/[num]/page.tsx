@@ -4,7 +4,12 @@ import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useParams, useSearchParams } from "next/navigation";
-import { MessageCircle, Send } from "lucide-react";
+import {
+  MessageCircle,
+  Reply,
+  Send,
+  UserRound,
+} from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import ExpandableSynopsis from "@/components/ExpandableSynopsis";
 import Navbar from "@/components/Navbar";
@@ -43,6 +48,24 @@ interface CommentItem {
   content: string;
   created_at: string;
   user_id: string;
+  parent_comment_id: string | null;
+  profiles:
+    | { display_name: string | null; avatar_url: string | null }
+    | { display_name: string | null; avatar_url: string | null }[]
+    | null;
+}
+
+function getCommentProfile(comment: CommentItem) {
+  return Array.isArray(comment.profiles)
+    ? comment.profiles[0]
+    : comment.profiles;
+}
+
+function getCommentDisplayName(comment: CommentItem) {
+  return (
+    getCommentProfile(comment)?.display_name?.trim() ||
+    comment.user_id.slice(0, 8)
+  );
 }
 
 function isViewCounterResult(value: unknown): value is ViewCounterResult {
@@ -83,9 +106,20 @@ function ReadChapterPageContent() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [commentsError, setCommentsError] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [newComment, setNewComment] = useState("");
   const [commentError, setCommentError] = useState("");
+  const [commentActionError, setCommentActionError] = useState("");
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(
+    null
+  );
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const [replyingToCommentId, setReplyingToCommentId] = useState<string | null>(
+    null
+  );
+  const [replyContent, setReplyContent] = useState("");
+  const [replyError, setReplyError] = useState("");
+  const [isSubmittingReply, setIsSubmittingReply] = useState(false);
   const countedChapterId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -98,8 +132,14 @@ function ReadChapterPageContent() {
       setComments([]);
       setCommentsError("");
       setUserId(null);
+      setIsAdmin(false);
       setNewComment("");
       setCommentError("");
+      setCommentActionError("");
+      setDeletingCommentId(null);
+      setReplyingToCommentId(null);
+      setReplyContent("");
+      setReplyError("");
 
       try {
         if (!novelId || !Number.isInteger(chapterNum) || chapterNum < 1) {
@@ -232,7 +272,9 @@ function ReadChapterPageContent() {
         const [commentsResult, authResult] = await Promise.all([
           supabase
             .from("comments")
-            .select("id, content, created_at, user_id")
+            .select(
+              "id, content, created_at, user_id, parent_comment_id, profiles(display_name, avatar_url)"
+            )
             .eq("novel_id", novelId)
             .eq("chapter_id", loadedChapter.id)
             .order("created_at", { ascending: false }),
@@ -252,6 +294,19 @@ function ReadChapterPageContent() {
           console.error("Failed to load current user:", authResult.error);
         } else {
           setUserId(session?.user.id ?? null);
+        }
+        if (session?.user && !cancelled) {
+          const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", session.user.id)
+            .maybeSingle();
+
+          if (profileError) {
+            console.error("Failed to load current user role:", profileError);
+          } else if (!cancelled) {
+            setIsAdmin(profile?.role === "admin");
+          }
         }
         if (session?.user && !cancelled) {
           await supabase.from("reading_history").upsert({
@@ -301,8 +356,11 @@ function ReadChapterPageContent() {
           novel_id: novelId,
           chapter_id: chapter.id,
           content: newComment.trim(),
+          parent_comment_id: null,
         })
-        .select("id, content, created_at, user_id")
+        .select(
+          "id, content, created_at, user_id, parent_comment_id, profiles(display_name, avatar_url)"
+        )
         .single();
 
       if (error) {
@@ -317,6 +375,96 @@ function ReadChapterPageContent() {
       setCommentError("ส่งความคิดเห็นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setIsSubmittingComment(false);
+    }
+  };
+
+  const handleAddReply = async (
+    event: React.FormEvent<HTMLFormElement>,
+    parentCommentId: string
+  ) => {
+    event.preventDefault();
+    if (
+      !userId ||
+      !novelId ||
+      !chapter ||
+      !replyContent.trim() ||
+      isSubmittingReply
+    ) {
+      return;
+    }
+
+    setIsSubmittingReply(true);
+    setReplyError("");
+
+    try {
+      const { data, error } = await supabase
+        .from("comments")
+        .insert({
+          user_id: userId,
+          novel_id: novelId,
+          chapter_id: chapter.id,
+          content: replyContent.trim(),
+          parent_comment_id: parentCommentId,
+        })
+        .select(
+          "id, content, created_at, user_id, parent_comment_id, profiles(display_name, avatar_url)"
+        )
+        .single();
+
+      if (error) {
+        console.error("Failed to add comment reply:", error);
+        setReplyError("ส่งคำตอบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+      } else if (data) {
+        setComments((previous) => [...previous, data]);
+        setReplyContent("");
+        setReplyingToCommentId(null);
+      }
+    } catch (error) {
+      console.error("Failed to add comment reply:", error);
+      setReplyError("ส่งคำตอบไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setIsSubmittingReply(false);
+    }
+  };
+
+  const handleDeleteComment = async (comment: CommentItem) => {
+    if (!userId || deletingCommentId) return;
+
+    const confirmation = comment.parent_comment_id
+      ? "ต้องการลบคำตอบนี้ใช่หรือไม่?"
+      : "ต้องการลบความคิดเห็นนี้และคำตอบทั้งหมดใช่หรือไม่?";
+    if (!window.confirm(confirmation)) return;
+
+    setDeletingCommentId(comment.id);
+    setCommentActionError("");
+
+    try {
+      const { data, error } = await supabase
+        .from("comments")
+        .delete()
+        .eq("id", comment.id)
+        .select("id")
+        .maybeSingle();
+
+      if (error) {
+        console.error("Failed to delete comment:", error);
+        setCommentActionError("ลบความคิดเห็นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+      } else if (!data) {
+        console.error("Comment deletion was rejected or comment no longer exists");
+        setCommentActionError("ไม่มีสิทธิ์ลบความคิดเห็นนี้ หรือความคิดเห็นถูกลบไปแล้ว");
+      } else {
+        setComments((previous) =>
+          previous.filter(
+            (item) =>
+              item.id !== comment.id && item.parent_comment_id !== comment.id
+          )
+        );
+      }
+    } catch (error) {
+      console.error("Failed to delete comment:", error);
+      setCommentActionError("ลบความคิดเห็นไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+    } finally {
+      setDeletingCommentId(null);
     }
   };
 
@@ -335,6 +483,13 @@ function ReadChapterPageContent() {
   const provider = Array.isArray(novel.provider)
     ? novel.provider[0]
     : novel.provider;
+  const canDeleteComment = (comment: CommentItem) =>
+    Boolean(
+      userId &&
+        (isAdmin ||
+          comment.user_id === userId ||
+          provider?.owner_id === userId)
+    );
 
   return (
     <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-8 sm:py-10">
@@ -547,30 +702,208 @@ function ReadChapterPageContent() {
             <p role="alert" className="text-sm text-rose-300">
               {commentsError}
             </p>
-          ) : comments.length > 0 ? (
+          ) : null}
+          {commentActionError && (
+            <p role="alert" className="text-sm text-rose-300">
+              {commentActionError}
+            </p>
+          )}
+          {!commentsError && comments.length > 0 ? (
             <div className="space-y-3">
-              {comments.map((comment) => (
-                <article
-                  key={comment.id}
-                  className="rounded-2xl border border-white/[0.07] bg-black/10 p-4"
-                >
-                  <p className="whitespace-pre-wrap text-sm leading-6 text-gray-200">
-                    {comment.content}
-                  </p>
-                  <time
-                    dateTime={comment.created_at}
-                    className="mt-3 block text-xs text-gray-500"
-                  >
-                    {formatDate(comment.created_at)}
-                  </time>
-                </article>
-              ))}
+              {comments
+                .filter((comment) => !comment.parent_comment_id)
+                .map((comment) => {
+                  const profile = getCommentProfile(comment);
+                  const displayName = getCommentDisplayName(comment);
+                  const replies = comments.filter(
+                    (reply) => reply.parent_comment_id === comment.id
+                  );
+
+                  return (
+                    <article
+                      key={comment.id}
+                      className="rounded-2xl border border-white/[0.07] bg-black/10 p-4"
+                    >
+                      <div className="mb-2 flex items-center gap-2">
+                        <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#334155]">
+                          {profile?.avatar_url ? (
+                            <Image
+                              src={profile.avatar_url}
+                              alt={displayName}
+                              fill
+                              sizes="32px"
+                              className="object-cover"
+                            />
+                          ) : (
+                            <UserRound className="h-4 w-4 text-gray-200" />
+                          )}
+                        </div>
+                        <Link
+                          href={`/Profile?userId=${encodeURIComponent(comment.user_id)}`}
+                          className="text-sm font-semibold text-orange-300 hover:text-orange-200"
+                        >
+                          {displayName}
+                        </Link>
+                      </div>
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-gray-200">
+                        {comment.content}
+                      </p>
+                      <time
+                        dateTime={comment.created_at}
+                        className="mt-3 block text-xs text-gray-500"
+                      >
+                        {formatDate(comment.created_at)}
+                      </time>
+
+                      <div className="mt-3 flex items-center gap-4">
+                        {userId ? (
+                          <button
+                            type="button"
+                            aria-expanded={replyingToCommentId === comment.id}
+                            onClick={() => {
+                              setReplyingToCommentId((current) =>
+                                current === comment.id ? null : comment.id
+                              );
+                              setReplyContent("");
+                              setReplyError("");
+                            }}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-300 transition hover:text-orange-200"
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                            ตอบกลับ
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/Login?next=${encodeURIComponent(`/Novels/${novelId}/Chapters/${chapterNum}`)}`}
+                            title="เข้าสู่ระบบก่อนตอบกลับ"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-300 transition hover:text-orange-200"
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                            ตอบกลับ
+                          </Link>
+                        )}
+                        {canDeleteComment(comment) && (
+                          <button
+                            type="button"
+                            disabled={deletingCommentId !== null}
+                            onClick={() => void handleDeleteComment(comment)}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300 transition hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {deletingCommentId === comment.id
+                              ? "กำลังลบ..."
+                              : "ลบ"}
+                          </button>
+                        )}
+                      </div>
+
+                      {replyingToCommentId === comment.id && (
+                        <form
+                          onSubmit={(event) =>
+                            handleAddReply(event, comment.id)
+                          }
+                          className="mt-3 space-y-2"
+                        >
+                          <textarea
+                            rows={2}
+                            value={replyContent}
+                            onChange={(event) =>
+                              setReplyContent(event.target.value)
+                            }
+                            placeholder={`ตอบกลับ ${displayName}...`}
+                            className="w-full resize-y rounded-xl border border-white/10 bg-[#1d2126] p-3 text-sm text-white outline-none transition placeholder:text-gray-500 focus:border-orange-400/60 focus:ring-2 focus:ring-orange-400/10"
+                          />
+                          {replyError && (
+                            <p role="alert" className="text-sm text-rose-300">
+                              {replyError}
+                            </p>
+                          )}
+                          <div className="flex justify-end">
+                            <button
+                              type="submit"
+                              disabled={
+                                !replyContent.trim() || isSubmittingReply
+                              }
+                              className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-400 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              {isSubmittingReply
+                                ? "กำลังส่ง..."
+                                : "ส่งคำตอบ"}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {replies.length > 0 && (
+                        <div className="mt-4 space-y-3 border-l-2 border-gray-700 pl-3 sm:pl-4">
+                          {replies.map((reply) => {
+                            const replyProfile = getCommentProfile(reply);
+                            const replyDisplayName =
+                              getCommentDisplayName(reply);
+
+                            return (
+                              <div
+                                key={reply.id}
+                                className="rounded-xl bg-[#1d232a] p-3"
+                              >
+                                <div className="mb-2 flex items-center gap-2">
+                                  <div className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#334155]">
+                                    {replyProfile?.avatar_url ? (
+                                      <Image
+                                        src={replyProfile.avatar_url}
+                                        alt={replyDisplayName}
+                                        fill
+                                        sizes="28px"
+                                        className="object-cover"
+                                      />
+                                    ) : (
+                                      <UserRound className="h-3.5 w-3.5 text-gray-200" />
+                                    )}
+                                  </div>
+                                  <Link
+                                    href={`/Profile?userId=${encodeURIComponent(reply.user_id)}`}
+                                    className="text-xs font-semibold text-orange-300 hover:text-orange-200"
+                                  >
+                                    {replyDisplayName}
+                                  </Link>
+                                </div>
+                                <p className="whitespace-pre-wrap text-sm leading-6 text-gray-200">
+                                  {reply.content}
+                                </p>
+                                <time
+                                  dateTime={reply.created_at}
+                                  className="mt-2 block text-xs text-gray-500"
+                                >
+                                  {formatDate(reply.created_at)}
+                                </time>
+                                {canDeleteComment(reply) && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingCommentId !== null}
+                                    onClick={() =>
+                                      void handleDeleteComment(reply)
+                                    }
+                                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-rose-300 transition hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {deletingCommentId === reply.id
+                                      ? "กำลังลบ..."
+                                      : "ลบ"}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
             </div>
-          ) : (
+          ) : !commentsError ? (
             <p className="py-2 text-center text-sm text-gray-500">
               ยังไม่มีความคิดเห็น เป็นคนแรกที่เริ่มพูดคุยได้เลย
             </p>
-          )}
+          ) : null}
         </div>
         </section>
       )}

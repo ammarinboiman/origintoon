@@ -44,6 +44,25 @@ function firstRelation<T>(value: T | T[] | null): T | null {
   return Array.isArray(value) ? value[0] ?? null : value;
 }
 
+async function syncNovelApprovalTicket(
+  client: SupabaseClient,
+  novelId: string,
+  status: "approved" | "rejected",
+  adminNote: string | null
+) {
+  const { error } = await client
+    .from("tickets")
+    .update({
+      status,
+      admin_note: adminNote,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("type", "publish_novel")
+    .eq("target_id", novelId);
+
+  return error;
+}
+
 function parseAction(value: unknown): AdminAction | null {
   if (!isRecord(value) || typeof value.action !== "string") return null;
 
@@ -294,6 +313,14 @@ export async function POST(request: NextRequest) {
 
     if (updateError) return databaseError(updateError.message);
 
+    const ticketSyncError = await syncNovelApprovalTicket(
+      client,
+      novel.id,
+      status,
+      action.action === "reject_novel" ? action.note : null
+    );
+    if (ticketSyncError) return databaseError(ticketSyncError.message);
+
     const ownerId = firstRelation(novel.providers)?.owner_id;
     if (ownerId) {
       const noticeError = await sendOneWayAdminNotice(client, {
@@ -427,6 +454,14 @@ export async function POST(request: NextRequest) {
       .eq("id", action.novelId);
 
     if (deleteError) return databaseError(deleteError.message);
+
+    const ticketSyncError = await syncNovelApprovalTicket(
+      client,
+      novel.id,
+      "rejected",
+      `ปิดคำขอเนื่องจากลบผลงาน: ${action.note}`
+    );
+    if (ticketSyncError) return databaseError(ticketSyncError.message);
 
     const ownerId = firstRelation(novel.providers)?.owner_id;
     if (ownerId) {
