@@ -39,6 +39,10 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
           message?: string;
         } = await response.json();
 
+        if (response.status === 401) {
+          if (!cancelled) router.replace("/Login?admin_required=1");
+          return;
+        }
         if (!response.ok) {
           throw new Error(result.message || "โหลดจำนวนคำขอไม่สำเร็จ");
         }
@@ -72,7 +76,7 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, []);
+  }, [router]);
 
   const handleLogout = async () => {
     if (logoutBusy) return;

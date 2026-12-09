@@ -64,6 +64,7 @@ export default function CreateNovelPage() {
 
   // ฟิลด์ตรงตามตาราง novels
   const [coverUrl, setCoverUrl] = useState("");
+  const [coverStoragePath, setCoverStoragePath] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
@@ -163,8 +164,30 @@ export default function CreateNovelPage() {
       .getPublicUrl(filePath);
 
     setCoverUrl(publicUrlData.publicUrl);
+    setCoverStoragePath(filePath);
     setPreviewUrl(publicUrlData.publicUrl);
     setUploadingCover(false);
+  };
+
+  const handleRemoveCover = async () => {
+    if (uploadingCover) return;
+
+    setErrorMsg(null);
+    if (coverStoragePath) {
+      setUploadingCover(true);
+      const { error } = await supabase.storage
+        .from(COVER_BUCKET)
+        .remove([coverStoragePath]);
+      setUploadingCover(false);
+      if (error) {
+        setErrorMsg(`ลบภาพปกไม่สำเร็จ: ${error.message}`);
+        return;
+      }
+    }
+
+    setCoverUrl("");
+    setCoverStoragePath(null);
+    setPreviewUrl(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -174,6 +197,10 @@ export default function CreateNovelPage() {
     if (!userId) return;
     if (uploadingCover) {
       setErrorMsg("กรุณารอให้อัปโหลดรูปปกเสร็จก่อน");
+      return;
+    }
+    if (!coverUrl.trim()) {
+      setErrorMsg("กรุณาเลือกภาพปกนิยาย");
       return;
     }
     if (!title.trim()) {
@@ -228,6 +255,7 @@ export default function CreateNovelPage() {
 
     flushSync(() => {
       setCoverUrl("");
+      setCoverStoragePath(null);
       setPreviewUrl(null);
       setTitle("");
       setAuthor("");
@@ -271,11 +299,14 @@ export default function CreateNovelPage() {
           <form onSubmit={handleSubmit} className="space-y-5">
           {/* ส่วนอัปโหลดและพรีวิวหน้าปกแนวตั้งตาม mockup */}
           <div className="flex flex-col items-center">
-            <p className="mb-2 text-sm font-bold text-blue-700">
-              Upload ภาพหน้าปกนิยาย
-            </p>
+            <label
+              htmlFor="novel-cover"
+              className="mb-2 text-sm font-bold text-blue-700"
+            >
+              ภาพปกนิยาย <span className="text-red-600">*</span>
+            </label>
 
-            <div className="relative h-64 w-48 overflow-hidden rounded-lg bg-white shadow-inner border border-gray-300 flex items-center justify-center">
+            <div className="relative flex h-64 w-48 items-center justify-center overflow-hidden rounded-lg border border-gray-300 bg-white shadow-inner">
               {activeImageSrc ? (
                 <Image
                   src={activeImageSrc}
@@ -283,7 +314,7 @@ export default function CreateNovelPage() {
                   fill
                   unoptimized
                   sizes="192px"
-                  className="h-full w-full object-cover"
+                  className="object-cover"
                   onError={() => {
                     if (!previewUrl?.startsWith("blob:")) {
                       setCoverUrl("");
@@ -297,32 +328,46 @@ export default function CreateNovelPage() {
                   (JPG, PNG, WEBP)
                 </span>
               )}
+            </div>
 
-              <label className="absolute bottom-2.5 right-2.5 cursor-pointer rounded-md bg-[#75787b] hover:bg-[#5e6163] px-3 py-1.5 text-xs font-semibold text-white shadow transition">
-                {uploadingCover ? "กำลังอัปโหลด..." : "เลือกไฟล์"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleCoverFileChange}
-                  disabled={uploadingCover}
-                  className="hidden"
-                />
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <label
+                htmlFor="novel-cover"
+                className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold text-white shadow transition ${
+                  uploadingCover
+                    ? "bg-gray-400"
+                    : "bg-gray-600 hover:bg-gray-700"
+                }`}
+              >
+                {uploadingCover ? "กำลังอัปโหลด..." : "เลือกภาพปก"}
               </label>
+              <button
+                type="button"
+                onClick={() => void handleRemoveCover()}
+                disabled={
+                  uploadingCover || (!previewUrl && !coverUrl.trim())
+                }
+                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                ลบภาพปก
+              </button>
             </div>
+            <input
+              id="novel-cover"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleCoverFileChange}
+              disabled={uploadingCover}
+              className="sr-only"
+            />
+            <p className="mt-2 text-xs text-gray-600">
+              JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB
+            </p>
+            <p className="mt-1 text-center text-xs text-gray-600">
+              แนะนำภาพแนวตั้งอัตราส่วน 3:4 เช่น 600 × 800 พิกเซล
+              ภาพอัตราส่วนอื่นอาจถูกครอปให้พอดีกับกรอบปก
+            </p>
 
-            {/* ช่องวางลิงก์สำรองเผื่อใส่ URL โดยตรง */}
-            <div className="mt-3 w-full max-w-md">
-              <input
-                type="url"
-                value={coverUrl}
-                onChange={(e) => {
-                  setCoverUrl(e.target.value);
-                  setPreviewUrl(null);
-                }}
-                placeholder="หรือวางลิงก์รูปปก (https://...)"
-                className="w-full rounded-lg bg-white px-3.5 py-2 text-xs text-gray-800 border border-gray-300 focus:border-blue-500 focus:outline-none"
-              />
-            </div>
           </div>
 
           {/* ชื่อเรื่องหลัก */}

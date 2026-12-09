@@ -570,7 +570,9 @@ export async function POST(request: NextRequest) {
         ? "จัดการตอน"
         : request.kind === "delete_chapter"
           ? "ลบตอน"
-          : "ลบผลงาน"
+          : request.kind === "delete_novel"
+            ? "ลบผลงาน"
+            : "แก้ไขข้อมูลนิยาย"
       : null;
     if (!request || requestLabel !== expectedRequestLabel) {
       return NextResponse.json(
@@ -582,7 +584,7 @@ export async function POST(request: NextRequest) {
     if (action.decision === "approve") {
       const { data: novel, error: novelError } = await client
         .from("novels")
-        .select("id, title, providers(owner_id)")
+        .select("id, title, synopsis, providers(owner_id)")
         .eq("id", request.novelId)
         .maybeSingle();
 
@@ -704,6 +706,22 @@ export async function POST(request: NextRequest) {
           .eq("id", chapter.id)
           .eq("novel_id", novel.id);
         if (deleteError) return databaseError(deleteError.message);
+      } else if (request.kind === "edit_novel") {
+        const { error: updateNovelError } = await client
+          .from("novels")
+          .update({
+            title: request.title,
+            author: request.author,
+            cover_url: request.coverUrl,
+            synopsis:
+              request.synopsis === undefined
+                ? novel.synopsis
+                : request.synopsis,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", novel.id);
+
+        if (updateNovelError) return databaseError(updateNovelError.message);
       } else {
         const { error: deleteError } = await client
           .from("novels")

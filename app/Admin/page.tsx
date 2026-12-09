@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -403,12 +404,38 @@ export default function AdminDashboardPage() {
     );
   }
 
+  const legacyChapterRequests = tickets.flatMap((ticket) => {
+    if (ticket.type !== "general" || ticket.status !== "pending") return [];
+
+    const request = parseTicketRequestDetails(ticket.details);
+    if (
+      request?.kind !== "manage_chapter" ||
+      ticketRequestLabelFromTitle(ticket.title) !== "จัดการตอน"
+    ) {
+      return [];
+    }
+
+    return [{ ticket, request }];
+  });
+  const chapterQuery = searchQuery.trim().toLowerCase();
+  const filteredLegacyChapterRequests =
+    chapterFilter === "all" || chapterFilter === "pending"
+      ? legacyChapterRequests.filter(({ request }) => {
+          const label = `ตอนที่ ${request.chapterNumber} ${request.chapterTitle ?? ""}`;
+          return (
+            !chapterQuery ||
+            request.novelTitle.toLowerCase().includes(chapterQuery) ||
+            label.toLowerCase().includes(chapterQuery)
+          );
+        })
+      : [];
+
   const pendingNovelsCount = novels.filter(
     (n) => n.approval_status === "pending"
   ).length;
   const pendingChaptersCount = chapters.filter(
     (chapter) => chapter.approval_status === "pending"
-  ).length;
+  ).length + legacyChapterRequests.length;
   const pendingTicketsCount = tickets.filter(
     (t) => t.status === "pending"
   ).length;
@@ -757,7 +784,8 @@ export default function AdminDashboardPage() {
                   ))}
                 </div>
 
-                {filteredChapters.length === 0 ? (
+                {filteredChapters.length === 0 &&
+                filteredLegacyChapterRequests.length === 0 ? (
                   <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-8 text-center text-sm text-gray-400">
                     ไม่พบรายการตอนในหมวดนี้
                   </div>
@@ -854,6 +882,76 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
                     ))}
+                    {filteredLegacyChapterRequests.map(({ ticket, request }) => (
+                      <div
+                        key={ticket.id}
+                        className="bg-[#1e2530] border border-amber-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 rounded text-[11px] font-bold uppercase bg-amber-950 text-amber-300 border border-amber-700">
+                              pending
+                            </span>
+                            <h2 className="text-base font-bold text-white">
+                              ตอนที่ {request.chapterNumber}
+                              {request.chapterTitle
+                                ? ` - ${request.chapterTitle}`
+                                : ""}
+                            </h2>
+                            <span className="text-xs text-amber-200">
+                              คำขอเดิมจาก Tickets
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-300">
+                            เรื่อง:{" "}
+                            <span className="font-semibold text-[#FFEBCD]">
+                              {request.novelTitle}
+                            </span>{" "}
+                            •{" "}
+                            {request.operation === "add"
+                              ? "ขอเพิ่มตอน"
+                              : "ขอแก้ไขตอน"}{" "}
+                            • ส่งเมื่อ{" "}
+                            {new Date(ticket.created_at).toLocaleString("th-TH")}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyId === ticket.id}
+                            onClick={() => {
+                              setReasonNote("");
+                              setActionModal({
+                                mode: "respond_ticket",
+                                ticket,
+                                decision: "approve",
+                              });
+                            }}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>ดำเนินการ</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === ticket.id}
+                            onClick={() => {
+                              setReasonNote("");
+                              setActionModal({
+                                mode: "respond_ticket",
+                                ticket,
+                                decision: "reject",
+                              });
+                            }}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>ปฏิเสธ</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>
@@ -873,6 +971,11 @@ export default function AdminDashboardPage() {
                         ? parseTicketRequestDetails(t.details)
                         : null;
                     const requestLabel = ticketRequestLabelFromTitle(t.title);
+                    const ticketDetailsText = ticketRequest
+                      ? formatTicketRequestDetails(ticketRequest)
+                      : t.details || "";
+                    const [ticketDetailsHeading, ...ticketDetailsBody] =
+                      ticketDetailsText.split("\n");
                     const ticketStatusLabel =
                       t.status === "pending"
                         ? "รอดำเนินการ"
@@ -911,11 +1014,33 @@ export default function AdminDashboardPage() {
                       </div>
 
                       {t.details && (
-                        <p className="whitespace-pre-wrap break-words text-xs text-gray-300">
-                          {ticketRequest
-                            ? formatTicketRequestDetails(ticketRequest)
-                            : t.details}
-                        </p>
+                        <div className="space-y-3 text-xs text-gray-300">
+                          {ticketRequest?.kind === "edit_novel" &&
+                          ticketRequest.coverUrl ? (
+                            <>
+                              <p className="whitespace-pre-wrap break-words">
+                                {ticketDetailsHeading}
+                              </p>
+                              <Image
+                                src={ticketRequest.coverUrl}
+                                alt="ภาพปกที่ขอแก้ไข"
+                                width={120}
+                                height={160}
+                                unoptimized
+                                className="rounded-lg border border-gray-600 object-cover"
+                              />
+                              {ticketDetailsBody.length > 0 && (
+                                <p className="whitespace-pre-wrap break-words">
+                                  {ticketDetailsBody.join("\n")}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                          <p className="whitespace-pre-wrap break-words">
+                              {ticketDetailsText}
+                          </p>
+                          )}
+                        </div>
                       )}
 
                       {t.admin_note && (

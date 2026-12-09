@@ -26,10 +26,21 @@ export interface DeleteNovelTicketRequest {
   reason: string;
 }
 
+export interface EditNovelTicketRequest {
+  kind: "edit_novel";
+  novelId: string;
+  novelTitle: string;
+  title: string;
+  author: string | null;
+  coverUrl: string | null;
+  synopsis?: string | null;
+}
+
 export type TicketRequest =
   | ManageChapterTicketRequest
   | DeleteChapterTicketRequest
-  | DeleteNovelTicketRequest;
+  | DeleteNovelTicketRequest
+  | EditNovelTicketRequest;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,11 +57,14 @@ function boundedString(value: unknown, maximum: number): string | null {
   return text && text.length <= maximum ? text : null;
 }
 
-function optionalString(value: unknown): string | null | undefined {
+function optionalString(
+  value: unknown,
+  maximum = 200
+): string | null | undefined {
   if (value === null) return null;
   if (typeof value === "string") {
     const text = value.trim();
-    return text.length <= 200 ? text || null : undefined;
+    return text.length <= maximum ? text || null : undefined;
   }
   return undefined;
 }
@@ -138,6 +152,36 @@ export function parseTicketRequestDetails(
     return { kind: "delete_novel", novelId, novelTitle, reason };
   }
 
+  if (value.kind === "edit_novel") {
+    const title = boundedString(value.title, 200);
+    const author = optionalString(value.author);
+    const coverUrl = optionalString(value.coverUrl, 2000);
+    const synopsis =
+      value.synopsis === undefined
+        ? undefined
+        : optionalString(value.synopsis, 20_000);
+    if (
+      !title ||
+      author === undefined ||
+      coverUrl === undefined ||
+      coverUrl === null ||
+      (value.synopsis !== undefined && synopsis === undefined) ||
+      (coverUrl !== null && !/^(https?:\/\/|\/(?!\/))/i.test(coverUrl))
+    ) {
+      return null;
+    }
+
+    return {
+      kind: "edit_novel",
+      novelId,
+      novelTitle,
+      title,
+      author,
+      coverUrl,
+      synopsis,
+    };
+  }
+
   return null;
 }
 
@@ -161,6 +205,18 @@ export function formatTicketRequestDetails(request: TicketRequest): string {
     ].join("\n");
   }
 
+  if (request.kind === "edit_novel") {
+    return [
+      "คำขอ: แก้ไขข้อมูลนิยาย",
+      `เรื่องเดิม: ${request.novelTitle}`,
+      `ชื่อเรื่องใหม่: ${request.title}`,
+      `ผู้แต่ง: ${request.author || "-"}`,
+      ...(request.synopsis === undefined
+        ? []
+        : [`เรื่องย่อ: ${request.synopsis || "-"}`]),
+    ].join("\n");
+  }
+
   return [
     "คำขอ: ลบผลงาน",
     `เรื่อง: ${request.novelTitle}`,
@@ -171,6 +227,7 @@ export function formatTicketRequestDetails(request: TicketRequest): string {
 export function ticketRequestLabelFromTitle(title: string): string | null {
   if (title.startsWith("คำขอจัดการตอน:")) return "จัดการตอน";
   if (title.startsWith("คำขอลบตอน:")) return "ลบตอน";
+  if (title.startsWith("คำขอแก้ไขข้อมูลนิยาย:")) return "แก้ไขข้อมูลนิยาย";
   if (title.startsWith("คำขอลบผลงาน:")) return "ลบผลงาน";
   return null;
 }

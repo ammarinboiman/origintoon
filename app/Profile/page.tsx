@@ -80,7 +80,8 @@ type NewTicketType =
   | "publish_novel"
   | "manage_chapter"
   | "delete_chapter"
-  | "delete_novel";
+  | "delete_novel"
+  | "edit_novel";
 type ChapterRequestOperation = "add" | "edit";
 
 interface TicketChapterOption {
@@ -97,6 +98,19 @@ function isSafeUrl(url: string | null): url is string {
     url.startsWith("http://") ||
     url.startsWith("/")
   );
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return "ไม่ทราบรายละเอียดข้อผิดพลาด";
 }
 
 function formatTicketDate(date: string) {
@@ -126,21 +140,26 @@ function getTicketTypeLabel(type: string, title = "") {
 }
 
 function getTicketDetailsText(ticket: ProfileTicket) {
-  const request =
-    ticket.type === "general"
-      ? parseTicketRequestDetails(ticket.details)
-      : null;
+  const request = getTicketRequest(ticket);
   return request
     ? formatTicketRequestDetails(request)
     : ticket.details || "ไม่มีรายละเอียดเพิ่มเติม";
 }
 
+function getTicketRequest(ticket: ProfileTicket): TicketRequest | null {
+  return ticket.type === "general"
+    ? parseTicketRequestDetails(ticket.details)
+    : null;
+}
+
 function ProfilePageContent({
   requestedUserId,
   novelCreated,
+  initialTab,
 }: {
   requestedUserId: string | null;
   novelCreated: boolean;
+  initialTab: ProfileTicketTab;
 }) {
   const router = useRouter();
 
@@ -152,7 +171,8 @@ function ProfilePageContent({
   const [savedNovels, setSavedNovels] = useState<SavedNovelItem[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [profileTab, setProfileTab] = useState<ProfileTicketTab>("tickets");
+  const [profileTab, setProfileTab] =
+    useState<ProfileTicketTab>(initialTab);
   const [tickets, setTickets] = useState<ProfileTicket[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [ticketsError, setTicketsError] = useState("");
@@ -492,12 +512,8 @@ function ProfilePageContent({
     !ticketChaptersLoading &&
     !ticketChapterError &&
     ticketChapters.length === 0;
-  const requiresExistingChapter =
-    newTicketType === "delete_chapter" ||
-    (newTicketType === "manage_chapter" &&
-      chapterRequestOperation === "edit");
   const cannotSubmitChapterRequest =
-    noAvailableChapters && requiresExistingChapter;
+    noAvailableChapters && newTicketType === "delete_chapter";
 
   const chapterLoadVersion = React.useRef(0);
   const loadTicketChapters = async (novelId: string) => {
@@ -577,11 +593,44 @@ function ProfilePageContent({
     setTicketChaptersLoading(false);
   };
 
+  const handleGoToNovelEditor = () => {
+    const novel = myNovels.find((item) => item.id === ticketNovelId);
+    if (!novel) {
+      setTicketSubmitError("กรุณาเลือกนิยายของคุณ");
+      return;
+    }
+
+    closeNewTicketModal();
+    router.push(`/Novels/${novel.id}/Edit`);
+  };
+
+  const handleGoToChapterManager = () => {
+    const novel = myNovels.find((item) => item.id === ticketNovelId);
+    if (!novel) {
+      setTicketSubmitError("กรุณาเลือกนิยายของคุณ");
+      return;
+    }
+
+    closeNewTicketModal();
+    router.push(`/Novels/${novel.id}/Manage`);
+  };
+
   const handleCreateTicket = async (
     event: React.FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
     if (!userId || ticketSubmitting) return;
+
+    if (newTicketType === "manage_chapter") {
+      handleGoToChapterManager();
+      return;
+    }
+
+    if (newTicketType === "edit_novel") {
+      handleGoToNovelEditor();
+      return;
+    }
+
     setTicketSubmitting(true);
     setTicketSubmitError("");
 
@@ -612,7 +661,6 @@ function ProfilePageContent({
         title = `รายงานปัญหา: ${topic}`;
         details = `URL ที่พบปัญหา: ${normalizedUrl}\n\nรายละเอียด:\n${reportDetails}`;
       } else if (
-        newTicketType === "manage_chapter" ||
         newTicketType === "delete_chapter" ||
         newTicketType === "delete_novel"
       ) {
@@ -623,63 +671,7 @@ function ProfilePageContent({
         }
 
         let request: TicketRequest;
-        if (newTicketType === "manage_chapter") {
-          if (
-            chapterRequestOperation === "edit" &&
-            ticketChapters.length === 0
-          ) {
-            setTicketSubmitError(
-              `นิยายเรื่อง "${novel.title}" ไม่มีตอนให้แก้ไข`
-            );
-            return;
-          }
-          const chapterNumber = Number(ticketChapterNumber);
-          const content = ticketChapterContent.trim();
-          const existingChapter =
-            chapterRequestOperation === "edit"
-              ? ticketChapters.find(
-                  (chapter) => chapter.id === ticketChapterId
-                )
-              : null;
-          if (chapterRequestOperation === "edit" && !existingChapter) {
-            setTicketSubmitError("กรุณาเลือกตอนที่ต้องการแก้ไข");
-            return;
-          }
-          if (!Number.isInteger(chapterNumber) || chapterNumber < 1) {
-            setTicketSubmitError("หมายเลขตอนต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป");
-            return;
-          }
-          if (
-            !content ||
-            content.length > 100_000 ||
-            ticketChapterTitle.trim().length > 200
-          ) {
-            setTicketSubmitError("กรุณาตรวจสอบเนื้อหาและชื่อตอน");
-            return;
-          }
-          if (
-            ticketChapters.some(
-              (chapter) =>
-                chapter.chapter_number === chapterNumber &&
-                chapter.id !== existingChapter?.id
-            )
-          ) {
-            setTicketSubmitError("มีหมายเลขตอนนี้แล้ว กรุณาใช้หมายเลขอื่น");
-            return;
-          }
-
-          request = {
-            kind: "manage_chapter",
-            operation: chapterRequestOperation,
-            novelId: novel.id,
-            novelTitle: novel.title,
-            chapterId: existingChapter?.id ?? null,
-            chapterNumber,
-            chapterTitle: ticketChapterTitle.trim() || null,
-            content,
-          };
-          title = `คำขอจัดการตอน: ${novel.title} ตอนที่ ${chapterNumber}`;
-        } else if (newTicketType === "delete_chapter") {
+        if (newTicketType === "delete_chapter") {
           if (ticketChapters.length === 0) {
             setTicketSubmitError(
               `นิยายเรื่อง "${novel.title}" ไม่มีตอนให้ลบ`
@@ -752,8 +744,9 @@ function ProfilePageContent({
       setTicketSubmitSuccess("ส่ง Ticket เรียบร้อยแล้ว");
       closeNewTicketModal();
     } catch (error) {
-      console.error("Unable to create profile ticket:", error);
-      setTicketSubmitError("สร้าง Ticket ไม่สำเร็จ กรุณาลองอีกครั้ง");
+      const errorMessage = getErrorMessage(error);
+      console.error("Unable to create profile ticket:", errorMessage, error);
+      setTicketSubmitError(`สร้าง Ticket ไม่สำเร็จ: ${errorMessage}`);
     } finally {
       setTicketSubmitting(false);
     }
@@ -770,6 +763,15 @@ function ProfilePageContent({
   if (!member) {
     return null;
   }
+
+  const selectedTicketRequest = selectedTicket
+    ? getTicketRequest(selectedTicket)
+    : null;
+  const selectedTicketDetailsText = selectedTicket
+    ? getTicketDetailsText(selectedTicket)
+    : "";
+  const [selectedTicketDetailsHeading, ...selectedTicketDetailsBody] =
+    selectedTicketDetailsText.split("\n");
 
   return (
     <div className="min-h-screen bg-[#222830] text-white flex flex-col font-sans">
@@ -1272,16 +1274,22 @@ function ProfilePageContent({
 
                   </div>
                   {isOwnProfile && (
-                    <div className="col-span-2 row-start-2 flex flex-nowrap gap-1">
+                    <div className="col-span-2 row-start-2 flex flex-wrap gap-1">
                       <button
                         type="button"
                         onClick={() =>
-                          openNewTicketModal("manage_chapter", novel.id)
+                          openNewTicketModal("edit_novel", novel.id)
                         }
+                        className="whitespace-nowrap rounded bg-blue-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-blue-700"
+                      >
+                        แก้ไขข้อมูลนิยาย
+                      </button>
+                      <Link
+                        href={`/Novels/${novel.id}/Manage`}
                         className="whitespace-nowrap rounded bg-green-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-green-700"
                       >
                         จัดการตอน
-                      </button>
+                      </Link>
 
                       <button
                         type="button"
@@ -1445,11 +1453,11 @@ function ProfilePageContent({
                     className="w-full rounded-lg border border-gray-600 bg-[#1e2227] px-3 py-3 text-white outline-none focus:border-orange-400"
                   >
                     <option value="">-- เลือกประเภท Ticket --</option>
-                    <option value="general">รายงานปัญหาทั่วไป</option>
                     <option value="publish_novel">เพิ่มผลงาน</option>
-                    <option value="manage_chapter">จัดการตอน</option>
+                    <option value="edit_novel">แก้ไขข้อมูลนิยาย</option>
                     <option value="delete_chapter">ลบตอน</option>
                     <option value="delete_novel">ลบผลงาน</option>
+                    <option value="general">รายงานปัญหาทั่วไป</option>
                   </select>
                 </label>
 
@@ -1503,6 +1511,7 @@ function ProfilePageContent({
                   "manage_chapter",
                   "delete_chapter",
                   "delete_novel",
+                  "edit_novel",
                 ].includes(newTicketType) && (
                   <div className="mt-5 space-y-4 rounded-xl border border-gray-700 bg-[#1b2026] p-4 sm:p-5">
                     <label className="block space-y-2 text-sm text-gray-300">
@@ -1539,6 +1548,13 @@ function ProfilePageContent({
                         ))}
                       </select>
                     </label>
+
+                    {newTicketType === "edit_novel" && (
+                      <p className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm leading-6 text-blue-100">
+                        เลือกนิยายแล้วกด “ไปแก้ไขข้อมูล” เพื่อแก้ไขภาพปก ชื่อเรื่อง
+                        หรือผู้แต่ง ระบบจะส่งคำขอให้แอดมินตรวจสอบ
+                      </p>
+                    )}
 
                     {newTicketType === "manage_chapter" && (
                       <>
@@ -1602,23 +1618,6 @@ function ProfilePageContent({
                               : ticketChapterError}
                           </p>
                         )}
-
-                        {noAvailableChapters &&
-                          (newTicketType === "manage_chapter" ||
-                            newTicketType === "delete_chapter") && (
-                            <p
-                              role="status"
-                              className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
-                            >
-                              นิยายเรื่อง &quot;
-                              {myNovels.find(
-                                (novel) => novel.id === ticketNovelId
-                              )?.title ?? "ที่เลือก"}&quot; ไม่มีตอน
-                              {newTicketType === "manage_chapter"
-                                ? " จึงไม่สามารถแก้ไขตอนที่มีอยู่ได้ คุณยังสามารถเลือกขอเพิ่มตอนใหม่"
-                                : " จึงไม่สามารถส่งคำขอลบตอนได้"}
-                            </p>
-                          )}
 
                         <div className="grid gap-4 sm:grid-cols-2">
                           <label className="block space-y-2 text-sm text-gray-300">
@@ -1718,6 +1717,18 @@ function ProfilePageContent({
 
                     {newTicketType === "delete_chapter" && (
                       <>
+                        {noAvailableChapters && (
+                          <p
+                            role="status"
+                            className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
+                          >
+                            นิยายเรื่อง &quot;
+                            {myNovels.find(
+                              (novel) => novel.id === ticketNovelId
+                            )?.title ?? "ที่เลือก"}&quot; ไม่มีตอน
+                            จึงไม่สามารถส่งคำขอลบตอนได้
+                          </p>
+                        )}
                         <label className="block space-y-2 text-sm text-gray-300">
                           <span>
                             เลือกตอนที่ต้องการลบ{" "}
@@ -1811,6 +1822,15 @@ function ProfilePageContent({
                       <Plus className="h-4 w-4" />
                       ไปเพิ่มผลงาน
                     </button>
+                  ) : newTicketType === "edit_novel" ? (
+                    <button
+                      type="button"
+                      onClick={handleGoToNovelEditor}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#f97316] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      ไปแก้ไขข้อมูล
+                    </button>
                   ) : (
                     <button
                       type="submit"
@@ -1879,9 +1899,31 @@ function ProfilePageContent({
                   <h3 className="mb-2 font-semibold text-gray-200">
                     รายละเอียด
                   </h3>
-                  <p className="whitespace-pre-wrap break-words leading-6 text-gray-300">
-                    {getTicketDetailsText(selectedTicket)}
-                  </p>
+                  {selectedTicketRequest?.kind === "edit_novel" &&
+                  selectedTicketRequest.coverUrl ? (
+                    <>
+                      <p className="mb-3 whitespace-pre-wrap break-words leading-6 text-gray-300">
+                        {selectedTicketDetailsHeading}
+                      </p>
+                      <Image
+                        src={selectedTicketRequest.coverUrl}
+                        alt="ภาพปกที่ขอแก้ไข"
+                        width={120}
+                        height={160}
+                        unoptimized
+                        className="rounded-lg border border-gray-600 object-cover"
+                      />
+                      {selectedTicketDetailsBody.length > 0 && (
+                        <p className="mt-3 whitespace-pre-wrap break-words leading-6 text-gray-300">
+                          {selectedTicketDetailsBody.join("\n")}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words leading-6 text-gray-300">
+                      {selectedTicketDetailsText}
+                    </p>
+                  )}
                 </div>
                 {selectedTicket.admin_note && (
                   <div className="rounded-lg border border-orange-500/30 bg-orange-500/10 p-4">
@@ -1924,12 +1966,18 @@ function ProfilePageWithSearchParams() {
   const searchParams = useSearchParams();
   const requestedUserId = searchParams.get("userId")?.trim() || null;
   const novelCreated = searchParams.get("novelCreated") === "1";
+  const requestedTab = searchParams.get("tab");
+  const initialTab: ProfileTicketTab =
+    requestedTab === "novels" || requestedTab === "bookmarks"
+      ? requestedTab
+      : "tickets";
 
   return (
     <ProfilePageContent
-      key={requestedUserId ?? "own-profile"}
+      key={`${requestedUserId ?? "own-profile"}-${initialTab}`}
       requestedUserId={requestedUserId}
       novelCreated={novelCreated}
+      initialTab={initialTab}
     />
   );
 }
