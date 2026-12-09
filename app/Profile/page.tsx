@@ -803,7 +803,7 @@ function ProfilePageContent({
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-5">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5">
         {novelCreated && isOwnProfile && (
           <div
             role="status"
