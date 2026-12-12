@@ -78,6 +78,7 @@ type NewTicketType =
   | ""
   | "general"
   | "publish_novel"
+  | "publish_novel_ai"
   | "manage_chapter"
   | "delete_chapter"
   | "delete_novel"
@@ -128,6 +129,8 @@ function getTicketTypeLabel(type: string, title = "") {
       return "รายงานปัญหาทั่วไป";
     case "publish_novel":
       return "ขอเพิ่มผลงาน";
+    case "publish_novel_ai":
+      return "เพิ่มผลงานด้วย AI";
     case "create_provider":
       return "ขอสร้างนามปากกา";
     case "report_content":
@@ -165,6 +168,7 @@ function ProfilePageContent({
 
   const [loading, setLoading] = useState(true);
   const [member, setMember] = useState<MemberInfo | null>(null);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [isOwnProfile, setIsOwnProfile] = useState(true);
   const [userId, setUserId] = useState<string | null>(null);
   const [myNovels, setMyNovels] = useState<MyNovelItem[]>([]);
@@ -836,7 +840,7 @@ function ProfilePageContent({
             <div className="bg-[#303a46] rounded-2xl p-4 sm:p-6">
               <div className="flex items-center gap-4">
                 <div className="relative w-[72px] h-[72px] sm:w-[85px] sm:h-[85px] rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
-                  {isSafeUrl(member.avatarUrl) ? (
+                  {isSafeUrl(member.avatarUrl) && !avatarLoadFailed ? (
                     <Image
                       src={member.avatarUrl}
                       alt={member.username}
@@ -845,6 +849,7 @@ function ProfilePageContent({
                       unoptimized
                       sizes="85px"
                       className="w-full h-full object-cover"
+                      onError={() => setAvatarLoadFailed(true)}
                     />
                   ) : (
                     <UserRound
@@ -901,7 +906,7 @@ function ProfilePageContent({
           <div className="bg-[#303a46] rounded-xl p-4 sm:p-5">
             <div className="flex flex-col sm:flex-row gap-5">
               <div className="relative w-full sm:w-[190px] aspect-[0.86] bg-[#596675] rounded-lg shrink-0 overflow-hidden flex items-center justify-center">
-                {isSafeUrl(member.avatarUrl) ? (
+                {isSafeUrl(member.avatarUrl) && !avatarLoadFailed ? (
                   <Image
                     src={member.avatarUrl}
                     alt={member.username}
@@ -910,6 +915,7 @@ function ProfilePageContent({
                     unoptimized
                     sizes="(max-width: 640px) 100vw, 190px"
                     className="w-full h-full object-cover"
+                    onError={() => setAvatarLoadFailed(true)}
                   />
                 ) : (
                   <UserRound
@@ -1182,7 +1188,7 @@ function ProfilePageContent({
 
         {(!isOwnProfile || profileTab === "novels") && (
         <section>
-          <div className="flex items-center justify-between mb-4">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-xl sm:text-2xl font-bold">
               {isOwnProfile
                 ? "ผลงานนิยายของฉัน"
@@ -1190,13 +1196,22 @@ function ProfilePageContent({
             </h2>
 
             {isOwnProfile && (
-              <button
-                type="button"
-                onClick={() => openNewTicketModal("publish_novel")}
-                className="bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm px-3 py-2 rounded-md transition-colors"
-              >
-                + เพิ่มผลงาน
-              </button>
+              <div className="flex flex-wrap gap-2 sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => openNewTicketModal("publish_novel")}
+                  className="rounded-md bg-green-600 px-3 py-2 text-xs text-white transition-colors hover:bg-green-700 sm:text-sm"
+                >
+                  + เพิ่มผลงาน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewTicketModal("publish_novel_ai")}
+                  className="rounded-md bg-blue-600 px-3 py-2 text-xs text-white transition-colors hover:bg-blue-700 sm:text-sm"
+                >
+                  + เพิ่มผลงานด้วย AI
+                </button>
+              </div>
             )}
           </div>
 
@@ -1454,6 +1469,7 @@ function ProfilePageContent({
                   >
                     <option value="">-- เลือกประเภท Ticket --</option>
                     <option value="publish_novel">เพิ่มผลงาน</option>
+                    <option value="publish_novel_ai">เพิ่มผลงานด้วย AI</option>
                     <option value="edit_novel">แก้ไขข้อมูลนิยาย</option>
                     <option value="delete_chapter">ลบตอน</option>
                     <option value="delete_novel">ลบผลงาน</option>
@@ -1500,10 +1516,12 @@ function ProfilePageContent({
                   </div>
                 )}
 
-                {newTicketType === "publish_novel" && (
+                {(newTicketType === "publish_novel" ||
+                  newTicketType === "publish_novel_ai") && (
                   <div className="mt-5 rounded-xl border border-orange-500/30 bg-orange-500/10 p-4 text-sm leading-6 text-orange-100">
-                    กรอกข้อมูลนิยายและส่งคำขอเพิ่มผลงานผ่านแบบฟอร์มเดิม
-                    ระบบจะสร้าง Ticket ขออนุมัติให้อัตโนมัติ
+                    {newTicketType === "publish_novel_ai"
+                      ? "ไปหน้าสร้างนิยายด้วย AI เพื่อให้ช่วยร่างชื่อเรื่องและเรื่องย่อ จากนั้นตรวจแก้ข้อมูลและส่งคำขออนุมัติได้เหมือนการเพิ่มผลงานปกติ"
+                      : "กรอกข้อมูลนิยายผ่านแบบฟอร์มเดิม ระบบจะสร้าง Ticket ขออนุมัติให้อัตโนมัติ"}
                   </div>
                 )}
 
@@ -1810,17 +1828,24 @@ function ProfilePageContent({
                   >
                     ยกเลิก
                   </button>
-                  {newTicketType === "publish_novel" ? (
+                  {newTicketType === "publish_novel" ||
+                  newTicketType === "publish_novel_ai" ? (
                     <button
                       type="button"
                       onClick={() => {
+                        const destination =
+                          newTicketType === "publish_novel_ai"
+                            ? "/Novels/Create/AI"
+                            : "/Novels/Create";
                         closeNewTicketModal();
-                        router.push("/Novels/Create");
+                        router.push(destination);
                       }}
                       className="inline-flex items-center gap-2 rounded-lg bg-[#f97316] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500"
                     >
                       <Plus className="h-4 w-4" />
-                      ไปเพิ่มผลงาน
+                      {newTicketType === "publish_novel_ai"
+                        ? "ไปเพิ่มผลงานด้วย AI"
+                        : "ไปเพิ่มผลงาน"}
                     </button>
                   ) : newTicketType === "edit_novel" ? (
                     <button

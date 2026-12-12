@@ -37,6 +37,10 @@ Apply `supabase/migrations/20261201000000_record_page_views.sql` to the Supabase
 
 If the app reports that the view-counter function is missing, verify that this migration was run against the same Supabase project as `NEXT_PUBLIC_SUPABASE_URL`. The migration also requests a PostgREST schema-cache reload.
 
+## Gemini novel drafts
+
+The AI novel creation page uses Gemini to draft a Thai title and synopsis from the author's premise. Set `GEMINI_API_KEY` in `.env.local` for local development and in the deployment platform's server environment. Optionally set `GEMINI_MODEL`; it defaults to `gemini-3.8-flash`. Keep the Gemini key server-only and never prefix it with `NEXT_PUBLIC_`.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
