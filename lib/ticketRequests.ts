@@ -105,8 +105,6 @@ export function parseTicketRequestDetails(
     if (
       (operation !== "add" && operation !== "edit") ||
       chapterId === undefined ||
-      (operation === "edit" && !chapterId) ||
-      (operation === "add" && chapterId) ||
       !chapterNumber ||
       chapterTitle === undefined ||
       !content
@@ -225,7 +223,13 @@ export function formatTicketRequestDetails(request: TicketRequest): string {
 }
 
 export function ticketRequestLabelFromTitle(title: string): string | null {
-  if (title.startsWith("คำขอจัดการตอน:")) return "จัดการตอน";
+  if (
+    title.startsWith("คำขอจัดการตอน:") ||
+    title.startsWith("คำขอแก้ไขตอน:") ||
+    title.startsWith("คำขอเพิ่มตอน:")
+  ) {
+    return "จัดการตอน";
+  }
   if (title.startsWith("คำขอลบตอน:")) return "ลบตอน";
   if (title.startsWith("คำขอแก้ไขข้อมูลนิยาย:")) return "แก้ไขข้อมูลนิยาย";
   if (title.startsWith("คำขอลบผลงาน:")) return "ลบผลงาน";

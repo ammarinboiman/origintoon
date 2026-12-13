@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizeAdminRequest } from "@/lib/adminServer";
@@ -7,6 +8,26 @@ import {
 } from "@/lib/ticketRequests";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
+type AiRiskLevel = "low" | "medium" | "high";
+
+interface AiScreeningResult {
+  riskLevel: AiRiskLevel;
+  statusLabel: string;
+  copyrightSummary: string;
+  legalRiskSummary: string;
+  flags: string[];
+  summary: string;
+  checkedAt: string;
+}
+
+interface ScreeningCacheEntry {
+  expiresAt: number;
+  result: AiScreeningResult;
+}
+
+const SCREENING_CACHE_TTL_MS = 15 * 60 * 1000;
+const AUTO_SCREEN_CONCURRENCY = 3;
+const screeningCache = new Map<string, ScreeningCacheEntry>();
 
 type AdminAction =
   | { action: "approve_novel"; novelId: string }
@@ -50,6 +71,292 @@ function optionalActionNote(value: unknown): string | null | undefined {
 
 function firstRelation<T>(value: T | T[] | null): T | null {
   return Array.isArray(value) ? value[0] ?? null : value;
+}
+
+function normalizeRiskLevel(value: unknown): AiRiskLevel {
+  return value === "high" || value === "medium" || value === "low"
+    ? value
+    : "medium";
+}
+
+function defaultStatusLabel(riskLevel: AiRiskLevel): string {
+  if (riskLevel === "high") return "สุ่มเสี่ยงสูง — ควรตรวจละเอียด";
+  if (riskLevel === "medium") return "มีจุดสุ่มเสี่ยง — ควรระวัง";
+  return "ผ่านการกรองเบื้องต้น";
+}
+
+function extractJsonObject(rawText: string): Record<string, unknown> {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const startIndex = cleaned.indexOf("{");
+  const endIndex = cleaned.lastIndexOf("}");
+  const jsonSlice =
+    startIndex !== -1 && endIndex !== -1 && endIndex > startIndex
+      ? cleaned.slice(startIndex, endIndex + 1)
+      : cleaned;
+
+  return JSON.parse(jsonSlice) as Record<string, unknown>;
+}
+
+function parseAiScreening(rawText: string): AiScreeningResult {
+  const parsed = extractJsonObject(rawText);
+  const riskLevel = normalizeRiskLevel(parsed.riskLevel);
+  const flags = Array.isArray(parsed.flags)
+    ? parsed.flags
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 8)
+    : [];
+
+  return {
+    riskLevel,
+    statusLabel:
+      typeof parsed.statusLabel === "string" && parsed.statusLabel.trim()
+        ? parsed.statusLabel.trim()
+        : defaultStatusLabel(riskLevel),
+    copyrightSummary:
+      typeof parsed.copyrightSummary === "string" && parsed.copyrightSummary.trim()
+        ? parsed.copyrightSummary.trim()
+        : "ไม่พบจุดคัดลอกหรือละเมิดลิขสิทธิ์ที่เด่นชัดเบื้องต้น แต่ควรให้แอดมินตรวจซ้ำ",
+    legalRiskSummary:
+      typeof parsed.legalRiskSummary === "string" && parsed.legalRiskSummary.trim()
+        ? parsed.legalRiskSummary.trim()
+        : "ไม่พบคำสุ่มเสี่ยงหรือประเด็นทางกฎหมายที่รุนแรงเบื้องต้น แต่ควรตรวจบริบทเพิ่มเติม",
+    flags,
+    summary:
+      typeof parsed.summary === "string" && parsed.summary.trim()
+        ? parsed.summary.trim()
+        : "AI ตรวจกรองเบื้องต้นเสร็จสิ้น กรุณาให้แอดมินตัดสินใจขั้นสุดท้าย",
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function buildFallbackScreening(reason: string): AiScreeningResult {
+  return {
+    riskLevel: "medium",
+    statusLabel: "กรองอัตโนมัติไม่สำเร็จ — แนะนำให้แอดมินตรวจเอง",
+    copyrightSummary: reason,
+    legalRiskSummary:
+      "ไม่สามารถสรุปผลจาก AI ได้ในรอบนี้ กรุณาตรวจสอบคำสุ่มเสี่ยงหรือผลทางกฎหมายด้วยตนเอง",
+    flags: ["ตรวจกรองอัตโนมัติขัดข้องชั่วคราว"],
+    summary:
+      "ระบบผู้ช่วยกรอง AI ไม่สามารถประเมินรายการนี้ได้ครบถ้วน กรุณาตรวจสอบรายละเอียดก่อนอนุมัติหรือปฏิเสธ",
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+function isValidModelName(value: string | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim().replace(/^models\//i, "");
+  if (
+    !trimmed ||
+    trimmed.startsWith("AQ.") ||
+    trimmed.startsWith("AIza") ||
+    /\s/.test(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+function resolveFallbackApiKey(): string {
+  const dedicatedFallback = process.env.GEMINI_FALLBACK_API_KEY?.trim() || "";
+  if (dedicatedFallback) return dedicatedFallback;
+
+  const legacyEnv = process.env.GEMINI_FALLBACK_MODEL?.trim() || "";
+  if (legacyEnv.startsWith("AIza")) return legacyEnv;
+
+  return "";
+}
+
+async function callGeminiModel(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+}): Promise<{ text: string | null; status: number }> {
+  const cleanModel = params.model.trim().replace(/^models\//i, "");
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    cleanModel
+  )}:generateContent`;
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": params.apiKey.trim(),
+    },
+    signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: params.prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+      },
+    }),
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    console.error("[AI Screening Gemini Error]", {
+      model: cleanModel,
+      status: res.status,
+      error: errText.slice(0, 500),
+    });
+    return { text: null, status: res.status };
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+
+  return {
+    text: json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null,
+    status: res.status,
+  };
+}
+
+async function runAutoAiScreening(params: {
+  cacheKey: string;
+  contentDescription: string;
+}): Promise<AiScreeningResult> {
+  const now = Date.now();
+  const cached = screeningCache.get(params.cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+
+  const primaryApiKey =
+    process.env.GEMINI_SCREEN_API_KEY?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    "";
+  const fallbackApiKey = resolveFallbackApiKey();
+
+  if (!primaryApiKey && !fallbackApiKey) {
+    return buildFallbackScreening(
+      "ยังไม่ได้ตั้งค่า API Key สำหรับผู้ช่วยกรอง AI บนเซิร์ฟเวอร์"
+    );
+  }
+
+  const primaryModel =
+    isValidModelName(process.env.GEMINI_SCREEN_MODEL) ||
+    isValidModelName(process.env.GEMINI_MODEL) ||
+    "gemini-3.5-flash-lite";
+  const fallbackModel =
+    isValidModelName(process.env.GEMINI_FALLBACK_MODEL) || "";
+
+  const prompt = [
+    "คุณเป็นผู้ช่วยคัดกรองเบื้องต้นให้แอดมินแพลตฟอร์มนิยาย (ทำหน้าที่แจ้งเตือนและชี้จุดควรระวัง ไม่ใช่ผู้ตัดสินทางกฎหมายขั้นสุดท้าย)",
+    "จงประเมินความเสี่ยง 2 ด้านหลัก:",
+    "1. copyrightSummary: แนวโน้มการคัดลอก/ละเมิดลิขสิทธิ์ เช่น คำพูด โครงเรื่อง ฉากสำคัญ หรือชื่อตัวละคร/สถานที่เฉพาะที่คล้ายผลงานที่มีอยู่ผิดปกติ",
+    "2. legalRiskSummary: คำสุ่มเสี่ยง หมิ่นประมาท การพาดพิงบุคคล/องค์กร/เหตุการณ์จริง หรือเนื้อหาที่อาจมีผลทางกฎหมาย/นโยบายแพลตฟอร์ม",
+    "กำหนด riskLevel เป็น 'low' (ไม่พบจุดสุ่มเสี่ยงเด่นชัด), 'medium' (มีจุดควรระวัง/ตรวจสอบเพิ่มเติม), หรือ 'high' (สุ่มเสี่ยงสูงด้านลิขสิทธิ์หรือกฎหมาย)",
+    "กำหนด statusLabel ให้สั้นกระชับเหมาะสม (เช่น 'ผ่านการกรองเบื้องต้น' เมื่อ riskLevel เป็น 'low' หรือระบุระดับความเสี่ยงที่ควรระวังเมื่อเป็น 'medium'/'high')",
+    "ตอบเป็น JSON เท่านั้น ตามโครงสร้างนี้:",
+    '{"riskLevel":"low|medium|high","statusLabel":"...","copyrightSummary":"...","legalRiskSummary":"...","flags":["..."],"summary":"..."}',
+    "เขียนคำอธิบายทั้งหมดเป็นภาษาไทยที่กระชับ ชัดเจน และนำไปใช้ตรวจต่อได้จริง",
+    "",
+    params.contentDescription,
+  ].join("\n");
+
+  const activePrimaryKey = primaryApiKey || fallbackApiKey;
+  let primaryAttempt = await callGeminiModel({
+    apiKey: activePrimaryKey,
+    model: primaryModel,
+    prompt,
+  });
+
+  if (
+    !primaryAttempt.text &&
+    (primaryAttempt.status === 503 ||
+      primaryAttempt.status === 429 ||
+      primaryAttempt.status === 403) &&
+    fallbackApiKey &&
+    fallbackApiKey !== activePrimaryKey
+  ) {
+    primaryAttempt = await callGeminiModel({
+      apiKey: fallbackApiKey,
+      model: primaryModel,
+      prompt,
+    });
+  }
+
+  let rawText = primaryAttempt.text;
+
+  if (!rawText && fallbackModel && fallbackModel !== primaryModel) {
+    let fallbackAttempt = await callGeminiModel({
+      apiKey: activePrimaryKey,
+      model: fallbackModel,
+      prompt,
+    });
+
+    if (
+      !fallbackAttempt.text &&
+      (fallbackAttempt.status === 503 ||
+        fallbackAttempt.status === 429 ||
+        fallbackAttempt.status === 403) &&
+      fallbackApiKey &&
+      fallbackApiKey !== activePrimaryKey
+    ) {
+      fallbackAttempt = await callGeminiModel({
+        apiKey: fallbackApiKey,
+        model: fallbackModel,
+        prompt,
+      });
+    }
+
+    rawText = fallbackAttempt.text;
+  }
+
+  if (!rawText) {
+    return buildFallbackScreening(
+      "เรียกใช้งานโมเดล AI สำหรับกรองเบื้องต้นไม่สำเร็จ"
+    );
+  }
+
+  try {
+    const result = parseAiScreening(rawText);
+    screeningCache.set(params.cacheKey, {
+      expiresAt: now + SCREENING_CACHE_TTL_MS,
+      result,
+    });
+    return result;
+  } catch {
+    return buildFallbackScreening("ไม่สามารถแปลงรูปแบบผลลัพธ์จาก AI ได้");
+  }
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+
+  const runners = Array.from(
+    { length: Math.min(concurrency, Math.max(items.length, 1)) },
+    async () => {
+      while (cursor < items.length) {
+        const index = cursor++;
+        results[index] = await worker(items[index]);
+      }
+    }
+  );
+
+  await Promise.all(runners);
+  return results;
+}
+
+function digestText(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
 async function syncNovelApprovalTicket(
@@ -204,7 +511,7 @@ export async function GET(request: NextRequest) {
       authorization.client
         .from("chapters")
         .select(
-          "id, novel_id, chapter_number, title, approval_status, views, published_at, novels(title)"
+          "id, novel_id, chapter_number, title, content, approval_status, views, published_at, novels(title)"
         )
         .order("published_at", { ascending: false }),
       authorization.client
@@ -234,26 +541,122 @@ export async function GET(request: NextRequest) {
     usersRes.error;
   if (error) return databaseError(error.message);
 
+  const normalizedNovels = (novelsRes.data ?? []).map((novel) => ({
+    ...novel,
+    providers: firstRelation(novel.providers),
+  }));
+
+  const normalizedChapters = (chaptersRes.data ?? []).map((chapter) => ({
+    ...chapter,
+    novels: firstRelation(chapter.novels),
+  }));
+
+  const normalizedTickets = (ticketsRes.data ?? []).map((ticket) => ({
+    ...ticket,
+    profiles: firstRelation(ticket.profiles),
+  }));
+
+  type AutoScreenTask = {
+    uiKey: string;
+    cacheKey: string;
+    contentDescription: string;
+  };
+
+  const pendingTasks: AutoScreenTask[] = [];
+
+  for (const novel of normalizedNovels) {
+    if (novel.approval_status !== "pending") continue;
+    const bodyText = [
+      "ประเภท: ข้อมูลผลงานนิยาย (ชื่อเรื่องและเรื่องย่อ)",
+      `ชื่อเรื่อง: ${novel.title}`,
+      `ผู้เขียน/นามปากกา: ${novel.author || novel.providers?.name || "-"}`,
+      `ป้าย 18+: ${novel.is_nsfw ? "ใช่" : "ไม่ใช่"}`,
+      `เรื่องย่อ:\n${(novel.synopsis || "(ไม่มีเรื่องย่อ)").slice(0, 8000)}`,
+    ].join("\n");
+
+    pendingTasks.push({
+      uiKey: `novel:${novel.id}`,
+      cacheKey: `novel:${novel.id}:${digestText(bodyText)}`,
+      contentDescription: bodyText,
+    });
+  }
+
+  for (const chapter of normalizedChapters) {
+    if (chapter.approval_status !== "pending") continue;
+    const rawChapter = chapter as { content?: string | null };
+    const bodyText = [
+      "ประเภท: เนื้อหาตอนนิยาย",
+      `ชื่อเรื่อง: ${chapter.novels?.title || "-"}`,
+      `ตอนที่: ${chapter.chapter_number}`,
+      `ชื่อตอน: ${chapter.title || "-"}`,
+      `เนื้อหา:\n${(rawChapter.content || "").slice(0, 18000)}`,
+    ].join("\n");
+
+    pendingTasks.push({
+      uiKey: `chapter:${chapter.id}`,
+      cacheKey: `chapter:${chapter.id}:${digestText(bodyText)}`,
+      contentDescription: bodyText,
+    });
+  }
+
+  for (const ticket of normalizedTickets) {
+    if (ticket.type !== "general" || ticket.status !== "pending") continue;
+    const parsedRequest = parseTicketRequestDetails(ticket.details);
+    if (parsedRequest?.kind !== "manage_chapter") continue;
+
+    const bodyText = [
+      `ประเภท: คำขอ${parsedRequest.operation === "add" ? "เพิ่มตอน" : "แก้ไขตอน"}`,
+      `ชื่อเรื่อง: ${parsedRequest.novelTitle}`,
+      `ตอนที่: ${parsedRequest.chapterNumber}`,
+      `ชื่อตอน: ${parsedRequest.chapterTitle || "-"}`,
+      `เนื้อหา:\n${parsedRequest.content.slice(0, 18000)}`,
+    ].join("\n");
+
+    pendingTasks.push({
+      uiKey: `ticket:${ticket.id}`,
+      cacheKey: `ticket:${ticket.id}:${digestText(bodyText)}`,
+      contentDescription: bodyText,
+    });
+  }
+
+  const screenings: Record<string, AiScreeningResult> = {};
+  if (pendingTasks.length > 0) {
+    const taskResults = await mapWithConcurrency(
+      pendingTasks,
+      AUTO_SCREEN_CONCURRENCY,
+      async (task) => ({
+        uiKey: task.uiKey,
+        result: await runAutoAiScreening({
+          cacheKey: task.cacheKey,
+          contentDescription: task.contentDescription,
+        }),
+      })
+    );
+
+    for (const item of taskResults) {
+      screenings[item.uiKey] = item.result;
+    }
+  }
+
+  const chaptersWithoutContent = normalizedChapters.map((chapter) => {
+    const { content: _content, ...rest } = chapter as typeof chapter & {
+      content?: string | null;
+    };
+    return rest;
+  });
+
   return NextResponse.json(
     {
-      novels: (novelsRes.data ?? []).map((novel) => ({
-        ...novel,
-        providers: firstRelation(novel.providers),
-      })),
-      chapters: (chaptersRes.data ?? []).map((chapter) => ({
-        ...chapter,
-        novels: firstRelation(chapter.novels),
-      })),
-      tickets: (ticketsRes.data ?? []).map((ticket) => ({
-        ...ticket,
-        profiles: firstRelation(ticket.profiles),
-      })),
+      novels: normalizedNovels,
+      chapters: chaptersWithoutContent,
+      tickets: normalizedTickets,
       comments: (commentsRes.data ?? []).map((comment) => ({
         ...comment,
         profiles: firstRelation(comment.profiles),
         novels: firstRelation(comment.novels),
       })),
       users: usersRes.data ?? [],
+      screenings,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
@@ -636,12 +1039,19 @@ export async function POST(request: NextRequest) {
           });
           if (insertError) return databaseError(insertError.message);
         } else {
-          const { data: chapter, error: chapterError } = await client
-            .from("chapters")
-            .select("id")
-            .eq("id", request.chapterId)
-            .eq("novel_id", novel.id)
-            .maybeSingle();
+          const { data: chapter, error: chapterError } = request.chapterId
+            ? await client
+                .from("chapters")
+                .select("id")
+                .eq("id", request.chapterId)
+                .eq("novel_id", novel.id)
+                .maybeSingle()
+            : await client
+                .from("chapters")
+                .select("id")
+                .eq("novel_id", novel.id)
+                .eq("chapter_number", request.chapterNumber)
+                .maybeSingle();
 
           if (chapterError) return databaseError(chapterError.message);
           if (!chapter) {

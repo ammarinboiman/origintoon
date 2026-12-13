@@ -1,5 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  checkDailyAiQuota,
+  DAILY_AI_LIMIT,
+  recordAiGenerationUsage,
+} from "@/lib/aiQuota";
 
 interface GeminiGenerateResponse {
   candidates?: Array<{
@@ -16,12 +21,24 @@ function extractBearerToken(authorization: string | null): string {
   return match ? match[1].trim() : "";
 }
 
+function resolveFallbackApiKey(): string {
+  const dedicatedFallback = process.env.GEMINI_FALLBACK_API_KEY?.trim() || "";
+  if (dedicatedFallback) return dedicatedFallback;
+
+  // เผื่อกรณีใส่ API Key สำรองไว้ในตัวแปร GEMINI_FALLBACK_MODEL (ขึ้นต้นด้วย AIza)
+  const legacyEnv = process.env.GEMINI_FALLBACK_MODEL?.trim() || "";
+  if (legacyEnv.startsWith("AIza")) return legacyEnv;
+
+  return "";
+}
+
 export async function POST(request: Request) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const primaryApiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const fallbackApiKey = resolveFallbackApiKey();
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
-  if (!apiKey) {
+  if (!primaryApiKey) {
     return NextResponse.json(
       { message: "ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์" },
       { status: 503 }
@@ -81,16 +98,32 @@ export async function POST(request: Request) {
     );
   }
 
+  const quota = await checkDailyAiQuota(authData.user.id);
+  if (quota.errorMessage) {
+    return NextResponse.json({ message: quota.errorMessage }, { status: 503 });
+  }
+  if (!quota.allowed) {
+    return NextResponse.json(
+      {
+        message: `คุณใช้โควตาสร้างด้วย AI ครบ ${DAILY_AI_LIMIT} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`,
+        used: quota.used,
+        limit: DAILY_AI_LIMIT,
+        remaining: 0,
+      },
+      { status: 429 }
+    );
+  }
+
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
-  try {
-    const geminiResponse = await fetch(
+  async function callModel(apiKeyToUse: string) {
+    return fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
+          "x-goog-api-key": apiKeyToUse,
         },
         signal: AbortSignal.timeout(25000),
         body: JSON.stringify({
@@ -117,12 +150,33 @@ export async function POST(request: Request) {
         }),
       }
     );
+  }
+
+  try {
+    let usedKeyLabel: "primary" | "fallback" = "primary";
+    let geminiResponse = await callModel(primaryApiKey);
+
+    if (
+      (geminiResponse.status === 503 ||
+        geminiResponse.status === 429 ||
+        geminiResponse.status === 403) &&
+      fallbackApiKey &&
+      fallbackApiKey !== primaryApiKey
+    ) {
+      console.warn("Primary API key failed, retrying with fallback API key:", {
+        status: geminiResponse.status,
+        model,
+      });
+      usedKeyLabel = "fallback";
+      geminiResponse = await callModel(fallbackApiKey);
+    }
 
     if (!geminiResponse.ok) {
       const errorBody = await geminiResponse.text().catch(() => "");
       console.error("Gemini draft request failed:", {
         status: geminiResponse.status,
         model,
+        keyUsed: usedKeyLabel,
         errorBody: errorBody.slice(0, 500),
       });
 
@@ -133,6 +187,16 @@ export async function POST(request: Request) {
               "โปรเจกต์หรือ API Key นี้ไม่รองรับ Free Tier กรุณาเปลี่ยน API Key ของโปรเจกต์/บัญชีที่เปิดใช้งานได้ หรือตั้งค่า Billing",
           },
           { status: 403 }
+        );
+      }
+
+      if (geminiResponse.status === 429 || geminiResponse.status === 503) {
+        return NextResponse.json(
+          {
+            message:
+              "ระบบ AI มีผู้ใช้งานหนาแน่นชั่วคราวหรือโควตาเต็ม กรุณาลองใหม่อีกครั้ง",
+          },
+          { status: geminiResponse.status }
         );
       }
 
@@ -155,6 +219,7 @@ export async function POST(request: Request) {
     if (!generatedText) {
       console.error("Gemini returned empty text:", {
         model,
+        keyUsed: usedKeyLabel,
         finishReason: result.candidates?.[0]?.finishReason,
       });
       return NextResponse.json(
@@ -193,10 +258,16 @@ export async function POST(request: Request) {
       );
     }
 
+    await recordAiGenerationUsage(authData.user.id, "novel_draft");
+
     return NextResponse.json({
       title: title.slice(0, 120),
       synopsis: synopsis.slice(0, 4000),
       isNsfw,
+      modelUsed: model,
+      keyUsed: usedKeyLabel,
+      remaining: Math.max(0, quota.remaining - 1),
+      limit: DAILY_AI_LIMIT,
     });
   } catch (error) {
     if (error instanceof Error && error.name === "TimeoutError") {

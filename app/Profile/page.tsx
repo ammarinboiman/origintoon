@@ -83,7 +83,6 @@ type NewTicketType =
   | "delete_chapter"
   | "delete_novel"
   | "edit_novel";
-type ChapterRequestOperation = "add" | "edit";
 
 interface TicketChapterOption {
   id: string;
@@ -196,11 +195,6 @@ function ProfilePageContent({
   );
   const [ticketChaptersLoading, setTicketChaptersLoading] = useState(false);
   const [ticketChapterError, setTicketChapterError] = useState("");
-  const [chapterRequestOperation, setChapterRequestOperation] =
-    useState<ChapterRequestOperation>("add");
-  const [ticketChapterNumber, setTicketChapterNumber] = useState("1");
-  const [ticketChapterTitle, setTicketChapterTitle] = useState("");
-  const [ticketChapterContent, setTicketChapterContent] = useState("");
   const [ticketRequestReason, setTicketRequestReason] = useState("");
   const [ticketSubmitting, setTicketSubmitting] = useState(false);
   const [ticketSubmitError, setTicketSubmitError] = useState("");
@@ -525,8 +519,6 @@ function ProfilePageContent({
     setTicketChapterError("");
     setTicketChapterId("");
     setTicketChapters([]);
-    setTicketChapterTitle("");
-    setTicketChapterContent("");
     if (!novelId) {
       setTicketChaptersLoading(false);
       return;
@@ -543,16 +535,7 @@ function ProfilePageContent({
       if (requestVersion !== chapterLoadVersion.current) return;
       if (error) throw error;
 
-      const chapters = (data ?? []) as TicketChapterOption[];
-      setTicketChapters(chapters);
-      setTicketChapterNumber(
-        String(
-          chapters.reduce(
-            (highest, chapter) => Math.max(highest, chapter.chapter_number),
-            0
-          ) + 1
-        )
-      );
+      setTicketChapters((data ?? []) as TicketChapterOption[]);
     } catch (error) {
       if (requestVersion !== chapterLoadVersion.current) return;
       console.error("Unable to load chapters for ticket:", error);
@@ -576,12 +559,9 @@ function ProfilePageContent({
     setNewTicketUrl("");
     setNewTicketDetails("");
     setTicketChapterId("");
-    setTicketChapterTitle("");
-    setTicketChapterContent("");
     setTicketRequestReason("");
-    setChapterRequestOperation("add");
     setShowNewTicketModal(true);
-    if (type === "manage_chapter" || type === "delete_chapter") {
+    if (type === "delete_chapter") {
       void loadTicketChapters(novelId);
     }
   };
@@ -1187,201 +1167,204 @@ function ProfilePageContent({
         )}
 
         {(!isOwnProfile || profileTab === "novels") && (
-        <section>
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-xl sm:text-2xl font-bold">
-              {isOwnProfile
-                ? "ผลงานนิยายของฉัน"
-                : `ผลงานนิยายของ ${member.username}`}
-            </h2>
+          <section>
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-xl sm:text-2xl font-bold">
+                {isOwnProfile
+                  ? "ผลงานนิยายของฉัน"
+                  : `ผลงานนิยายของ ${member.username}`}
+              </h2>
 
-            {isOwnProfile && (
-              <div className="flex flex-wrap gap-2 sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => openNewTicketModal("publish_novel")}
-                  className="rounded-md bg-green-600 px-3 py-2 text-xs text-white transition-colors hover:bg-green-700 sm:text-sm"
-                >
-                  + เพิ่มผลงาน
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewTicketModal("publish_novel_ai")}
-                  className="rounded-md bg-blue-600 px-3 py-2 text-xs text-white transition-colors hover:bg-blue-700 sm:text-sm"
-                >
-                  + เพิ่มผลงานด้วย AI
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {currentNovels.length > 0 ? (
-              currentNovels.map((novel) => (
-                <article
-                  key={novel.id}
-                  className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] gap-3 rounded-lg border border-gray-600/70 bg-[#242930] p-3 sm:grid-cols-[120px_minmax(0,1fr)] lg:grid-cols-[84px_minmax(0,1fr)]"
-                >
-                  <Link
-                    href={`/Novels/${novel.id}`}
-                    className="relative col-start-1 row-start-1 block aspect-[3/4] w-full self-start overflow-hidden rounded-md bg-[#d8d8d8]"
+              {isOwnProfile && (
+                <div className="flex flex-wrap gap-2 sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => openNewTicketModal("publish_novel")}
+                    className="rounded-md bg-green-600 px-3 py-2 text-xs text-white transition-colors hover:bg-green-700 sm:text-sm"
                   >
-                    {isSafeUrl(novel.coverUrl) && (
-                      <Image
-                        src={novel.coverUrl}
-                        alt={novel.title}
-                        fill
-                        unoptimized
-                        sizes="120px"
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                  </Link>
+                    + เพิ่มผลงาน
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNewTicketModal("publish_novel_ai")}
+                    className="rounded-md bg-blue-600 px-3 py-2 text-xs text-white transition-colors hover:bg-blue-700 sm:text-sm"
+                  >
+                    + เพิ่มผลงานด้วย AI
+                  </button>
+                </div>
+              )}
+            </div>
 
-                  <div className="col-start-2 row-start-1 flex min-w-0 flex-col">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {currentNovels.length > 0 ? (
+                currentNovels.map((novel) => (
+                  <article
+                    key={novel.id}
+                    className="grid min-w-0 grid-cols-[28%_minmax(0,1fr)] gap-3 rounded-lg border border-gray-600/70 bg-[#242930] p-3 sm:grid-cols-[120px_minmax(0,1fr)] lg:grid-cols-[84px_minmax(0,1fr)]"
+                  >
                     <Link
                       href={`/Novels/${novel.id}`}
-                      className="font-bold text-sm sm:text-lg leading-snug mb-1 hover:text-[#f97316] transition-colors w-fit"
+                      className="relative col-start-1 row-start-1 block aspect-[3/4] w-full self-start overflow-hidden rounded-md bg-[#d8d8d8]"
                     >
-                      {novel.title}
+                      {isSafeUrl(novel.coverUrl) && (
+                        <Image
+                          src={novel.coverUrl}
+                          alt={novel.title}
+                          fill
+                          unoptimized
+                          sizes="120px"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
                     </Link>
 
-                    <p className="text-xs sm:text-sm text-gray-400">
-                      ผู้เขียน: {novel.author}
-                    </p>
-
-                    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-                      <span className="text-gray-400">สถานะ:</span>
-                      <span
-                        className={`font-semibold ${
-                          novel.status === "ongoing"
-                            ? "text-green-300"
-                            : novel.status === "completed"
-                              ? "text-blue-300"
-                            : "text-gray-300"
-                        }`}
-                      >
-                        {STATUS_LABEL[novel.status]}
-                      </span>
-                      {isOwnProfile && (
-                        <span
-                          className={`font-semibold ${
-                            novel.approvalStatus === "approved"
-                              ? "text-green-300"
-                              : novel.approvalStatus === "rejected"
-                                ? "text-red-300"
-                                : "text-amber-300"
-                          }`}
-                        >
-                          {novel.approvalStatus}
-                        </span>
-                      )}
-                    </p>
-
-                    <p className="mt-1 flex items-center gap-1 text-xs text-green-400">
-                      <AtSign className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{novel.providerName}</span>
-                    </p>
-
-                    <p className="mt-2 text-xs sm:text-sm">
-                      Chapter : {novel.chapterCount}
-                    </p>
-
-                  </div>
-                  {isOwnProfile && (
-                    <div className="col-span-2 row-start-2 flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openNewTicketModal("edit_novel", novel.id)
-                        }
-                        className="whitespace-nowrap rounded bg-blue-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-blue-700"
-                      >
-                        แก้ไขข้อมูลนิยาย
-                      </button>
+                    <div className="col-start-2 row-start-1 flex min-w-0 flex-col">
                       <Link
-                        href={`/Novels/${novel.id}/Manage`}
-                        className="whitespace-nowrap rounded bg-green-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-green-700"
+                        href={`/Novels/${novel.id}`}
+                        className="font-bold text-sm sm:text-lg leading-snug mb-1 hover:text-[#f97316] transition-colors w-fit"
                       >
-                        จัดการตอน
+                        {novel.title}
                       </Link>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openNewTicketModal("delete_chapter", novel.id)
-                        }
-                        className="whitespace-nowrap rounded bg-amber-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-amber-700"
-                      >
-                        ขอลบตอน
-                      </button>
+                      <p className="text-xs sm:text-sm text-gray-400">
+                        ผู้เขียน: {novel.author}
+                      </p>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openNewTicketModal("delete_novel", novel.id)
-                        }
-                        className="whitespace-nowrap rounded bg-red-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-red-700"
-                      >
-                        ขอลบผลงาน
-                      </button>
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                        <span className="text-gray-400">สถานะ:</span>
+                        <span
+                          className={`font-semibold ${
+                            novel.status === "ongoing"
+                              ? "text-green-300"
+                              : novel.status === "completed"
+                                ? "text-blue-300"
+                                : "text-gray-300"
+                          }`}
+                        >
+                          {STATUS_LABEL[novel.status]}
+                        </span>
+                        {isOwnProfile && (
+                          <span
+                            className={`font-semibold ${
+                              novel.approvalStatus === "approved"
+                                ? "text-green-300"
+                                : novel.approvalStatus === "rejected"
+                                  ? "text-red-300"
+                                  : "text-amber-300"
+                            }`}
+                          >
+                            {novel.approvalStatus}
+                          </span>
+                        )}
+                      </p>
+
+                      <p className="mt-1 flex items-center gap-1 text-xs text-green-400">
+                        <AtSign className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{novel.providerName}</span>
+                      </p>
+
+                      <p className="mt-2 text-xs sm:text-sm">
+                        Chapter : {novel.chapterCount}
+                      </p>
                     </div>
-                  )}
-                </article>
-              ))
-            ) : (
-              <div className="text-center py-10 text-gray-400">
-                {isOwnProfile
-                  ? "ยังไม่มีผลงานนิยาย"
-                  : "ผู้ใช้งานนี้ยังไม่มีผลงานนิยาย"}
+                    {isOwnProfile && (
+                      <div className="col-span-2 row-start-2 flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openNewTicketModal("edit_novel", novel.id)
+                          }
+                          className="whitespace-nowrap rounded bg-blue-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-blue-700"
+                        >
+                          แก้ไขข้อมูลนิยาย
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openNewTicketModal("manage_chapter", novel.id)
+                          }
+                          className="whitespace-nowrap rounded bg-green-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-green-700"
+                        >
+                          จัดการตอน
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openNewTicketModal("delete_chapter", novel.id)
+                          }
+                          className="whitespace-nowrap rounded bg-amber-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-amber-700"
+                        >
+                          ขอลบตอน
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openNewTicketModal("delete_novel", novel.id)
+                          }
+                          className="whitespace-nowrap rounded bg-red-600 px-2.5 py-1.5 text-xs text-white transition-colors hover:bg-red-700"
+                        >
+                          ขอลบผลงาน
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))
+              ) : (
+                <div className="text-center py-10 text-gray-400">
+                  {isOwnProfile
+                    ? "ยังไม่มีผลงานนิยาย"
+                    : "ผู้ใช้งานนี้ยังไม่มีผลงานนิยาย"}
+                </div>
+              )}
+            </div>
+
+            {myNovels.length > novelsPerPage && (
+              <div className="flex flex-wrap justify-center items-center gap-2 mt-6">
+                <button
+                  type="button"
+                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage((prev) => prev - 1)}
+                  className="px-3 py-2 rounded bg-[#303a46] text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#46515f] transition-colors text-sm"
+                >
+                  ก่อนหน้า
+                </button>
+
+                {Array.from({ length: totalPages }, (_, index) => index + 1).map(
+                  (page) => (
+                    <button
+                      key={page}
+                      type="button"
+                      onClick={() => setCurrentPage(page)}
+                      aria-current={currentPage === page ? "page" : undefined}
+                      className={`w-9 h-9 rounded transition-colors text-sm ${
+                        currentPage === page
+                          ? "bg-[#f97316] text-white"
+                          : "bg-[#303a46] text-gray-300 hover:bg-[#46515f]"
+                      }`}
+                    >
+                      {page}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={currentPage === totalPages}
+                  onClick={() => setCurrentPage((prev) => prev + 1)}
+                  className="px-3 py-2 rounded bg-[#303a46] text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#46515f] transition-colors text-sm"
+                >
+                  ถัดไป
+                </button>
               </div>
             )}
-          </div>
 
-          {myNovels.length > novelsPerPage && (
-            <div className="flex flex-wrap justify-center items-center gap-2 mt-6">
-              <button
-                type="button"
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((prev) => prev - 1)}
-                className="px-3 py-2 rounded bg-[#303a46] text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#46515f] transition-colors text-sm"
-              >
-                ก่อนหน้า
-              </button>
-
-              {Array.from({ length: totalPages }, (_, index) => index + 1).map(
-                (page) => (
-                  <button
-                    key={page}
-                    type="button"
-                    onClick={() => setCurrentPage(page)}
-                    aria-current={currentPage === page ? "page" : undefined}
-                    className={`w-9 h-9 rounded transition-colors text-sm ${
-                      currentPage === page
-                        ? "bg-[#f97316] text-white"
-                        : "bg-[#303a46] text-gray-300 hover:bg-[#46515f]"
-                    }`}
-                  >
-                    {page}
-                  </button>
-                )
-              )}
-
-              <button
-                type="button"
-                disabled={currentPage === totalPages}
-                onClick={() => setCurrentPage((prev) => prev + 1)}
-                className="px-3 py-2 rounded bg-[#303a46] text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#46515f] transition-colors text-sm"
-              >
-                ถัดไป
-              </button>
-            </div>
-          )}
-
-          <p className="text-center text-xs text-gray-400 mt-4">
-            แสดงนิยาย {currentNovels.length} จากทั้งหมด {myNovels.length} เรื่อง
-          </p>
-        </section>
+            <p className="text-center text-xs text-gray-400 mt-4">
+              แสดงนิยาย {currentNovels.length} จากทั้งหมด {myNovels.length}{" "}
+              เรื่อง
+            </p>
+          </section>
         )}
 
         {isOwnProfile && profileTab === "bookmarks" && (
@@ -1462,14 +1445,21 @@ function ProfilePageContent({
                     required
                     value={newTicketType}
                     onChange={(event) => {
-                      setNewTicketType(event.target.value as NewTicketType);
+                      const nextType = event.target.value as NewTicketType;
+                      setNewTicketType(nextType);
                       setTicketSubmitError("");
+                      setTicketChapterId("");
+                      setTicketRequestReason("");
+                      if (nextType === "delete_chapter" && ticketNovelId) {
+                        void loadTicketChapters(ticketNovelId);
+                      }
                     }}
                     className="w-full rounded-lg border border-gray-600 bg-[#1e2227] px-3 py-3 text-white outline-none focus:border-orange-400"
                   >
                     <option value="">-- เลือกประเภท Ticket --</option>
                     <option value="publish_novel">เพิ่มผลงาน</option>
                     <option value="publish_novel_ai">เพิ่มผลงานด้วย AI</option>
+                    <option value="manage_chapter">จัดการตอน</option>
                     <option value="edit_novel">แก้ไขข้อมูลนิยาย</option>
                     <option value="delete_chapter">ลบตอน</option>
                     <option value="delete_novel">ลบผลงาน</option>
@@ -1543,16 +1533,7 @@ function ProfilePageContent({
                           const novelId = event.target.value;
                           setTicketNovelId(novelId);
                           setTicketRequestReason("");
-                          if (newTicketType === "manage_chapter") {
-                            setChapterRequestOperation("add");
-                            setTicketChapterNumber("1");
-                            setTicketChapterTitle("");
-                            setTicketChapterContent("");
-                          }
-                          if (
-                            newTicketType === "manage_chapter" ||
-                            newTicketType === "delete_chapter"
-                          ) {
+                          if (newTicketType === "delete_chapter") {
                             void loadTicketChapters(novelId);
                           }
                         }}
@@ -1567,170 +1548,17 @@ function ProfilePageContent({
                       </select>
                     </label>
 
+                    {newTicketType === "manage_chapter" && (
+                      <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm leading-6 text-emerald-100">
+                        เลือกนิยายแล้วกด “ไปหน้าจัดการตอน” เพื่อเพิ่มหรือแก้ไขตอนและใช้ปุ่ม AI สร้างตอนได้ทันที
+                      </p>
+                    )}
+
                     {newTicketType === "edit_novel" && (
                       <p className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm leading-6 text-blue-100">
                         เลือกนิยายแล้วกด “ไปแก้ไขข้อมูล” เพื่อแก้ไขภาพปก ชื่อเรื่อง
                         หรือผู้แต่ง ระบบจะส่งคำขอให้แอดมินตรวจสอบ
                       </p>
-                    )}
-
-                    {newTicketType === "manage_chapter" && (
-                      <>
-                        <label className="block space-y-2 text-sm text-gray-300">
-                          <span>
-                            รายการที่ต้องการ <span className="text-rose-400">*</span>
-                          </span>
-                          <select
-                            value={chapterRequestOperation}
-                            onChange={(event) => {
-                              const operation = event.target
-                                .value as ChapterRequestOperation;
-                              setChapterRequestOperation(operation);
-                              setTicketChapterId("");
-                              setTicketChapterTitle("");
-                              setTicketChapterContent("");
-                              setTicketChapterNumber(
-                                operation === "add"
-                                  ? String(
-                                      ticketChapters.reduce(
-                                        (highest, chapter) =>
-                                          Math.max(
-                                            highest,
-                                            chapter.chapter_number
-                                          ),
-                                        0
-                                      ) + 1
-                                    )
-                                  : ""
-                              );
-                              if (operation === "edit" && ticketNovelId) {
-                                void loadTicketChapters(ticketNovelId);
-                              }
-                            }}
-                            className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
-                          >
-                            <option value="add">ขอเพิ่มตอน</option>
-                            <option
-                              value="edit"
-                              disabled={
-                                ticketChaptersLoading ||
-                                Boolean(ticketChapterError) ||
-                                ticketChapters.length === 0
-                              }
-                            >
-                              ขอแก้ไขตอน
-                            </option>
-                          </select>
-                        </label>
-
-                        {(ticketChaptersLoading || ticketChapterError) && (
-                          <p
-                            className={`text-sm ${
-                              ticketChapterError
-                                ? "text-rose-300"
-                                : "text-gray-400"
-                            }`}
-                          >
-                            {ticketChaptersLoading
-                              ? "กำลังโหลดรายการตอน..."
-                              : ticketChapterError}
-                          </p>
-                        )}
-
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <label className="block space-y-2 text-sm text-gray-300">
-                            <span>
-                              หมายเลขตอน{" "}
-                              <span className="text-rose-400">*</span>
-                            </span>
-                            {chapterRequestOperation === "edit" ? (
-                              <select
-                                required
-                                value={ticketChapterId}
-                                disabled={
-                                  ticketChaptersLoading ||
-                                  ticketChapters.length === 0 ||
-                                  Boolean(ticketChapterError)
-                                }
-                                onChange={(event) => {
-                                  const chapter = ticketChapters.find(
-                                    (item) => item.id === event.target.value
-                                  );
-                                  setTicketChapterId(event.target.value);
-                                  if (chapter) {
-                                    setTicketChapterNumber(
-                                      String(chapter.chapter_number)
-                                    );
-                                    setTicketChapterTitle(
-                                      chapter.title ?? ""
-                                    );
-                                    setTicketChapterContent(chapter.content);
-                                  } else {
-                                    setTicketChapterNumber("");
-                                    setTicketChapterTitle("");
-                                    setTicketChapterContent("");
-                                  }
-                                }}
-                                className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400 disabled:opacity-50"
-                              >
-                                <option value="">
-                                  {ticketChaptersLoading
-                                    ? "กำลังโหลดรายการตอน..."
-                                    : "-- เลือกตอนที่มีอยู่ --"}
-                                </option>
-                                {ticketChapters.map((chapter) => (
-                                  <option key={chapter.id} value={chapter.id}>
-                                    ตอนที่ {chapter.chapter_number}
-                                    {chapter.title
-                                      ? ` - ${chapter.title}`
-                                      : ""}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
-                              <input
-                                type="number"
-                                min={1}
-                                step={1}
-                                required
-                                value={ticketChapterNumber}
-                                onChange={(event) =>
-                                  setTicketChapterNumber(event.target.value)
-                                }
-                                className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
-                              />
-                            )}
-                          </label>
-                          <label className="block space-y-2 text-sm text-gray-300">
-                            <span>ชื่อตอน (ไม่บังคับ)</span>
-                            <input
-                              type="text"
-                              maxLength={200}
-                              value={ticketChapterTitle}
-                              onChange={(event) =>
-                                setTicketChapterTitle(event.target.value)
-                              }
-                              className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
-                            />
-                          </label>
-                        </div>
-                        <label className="block space-y-2 text-sm text-gray-300">
-                          <span>
-                            เนื้อหาตอน{" "}
-                            <span className="text-rose-400">*</span>
-                          </span>
-                          <textarea
-                            required
-                            maxLength={100000}
-                            rows={10}
-                            value={ticketChapterContent}
-                            onChange={(event) =>
-                              setTicketChapterContent(event.target.value)
-                            }
-                            className="w-full resize-y rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 leading-6 text-white outline-none focus:border-orange-400"
-                          />
-                        </label>
-                      </>
                     )}
 
                     {newTicketType === "delete_chapter" && (
@@ -1846,6 +1674,15 @@ function ProfilePageContent({
                       {newTicketType === "publish_novel_ai"
                         ? "ไปเพิ่มผลงานด้วย AI"
                         : "ไปเพิ่มผลงาน"}
+                    </button>
+                  ) : newTicketType === "manage_chapter" ? (
+                    <button
+                      type="button"
+                      onClick={handleGoToChapterManager}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#f97316] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500"
+                    >
+                      <Plus className="h-4 w-4" />
+                      ไปหน้าจัดการตอน
                     </button>
                   ) : newTicketType === "edit_novel" ? (
                     <button

@@ -4,28 +4,53 @@ import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import type { TicketRequest } from "@/lib/ticketRequests";
 import type { Chapter } from "@/types/novel";
+
+type ChapterRequestOperation = "add" | "edit";
 
 const CHAPTER_SELECT =
   "id, novel_id, chapter_number, title, content, approval_status, views, published_at";
+const DAILY_CHAPTER_AI_LIMIT = 5;
 
 function ManageChaptersPageContent() {
   const { id: novelId } = useParams<{ id: string }>();
   const router = useRouter();
 
+  const [userId, setUserId] = useState<string | null>(null);
   const [novelTitle, setNovelTitle] = useState("");
   const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [operation, setOperation] = useState<ChapterRequestOperation>("add");
+  const [selectedChapterId, setSelectedChapterId] = useState<string>("");
   const [chapterNumber, setChapterNumber] = useState("1");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [canManageChapters, setCanManageChapters] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [generatingAi, setGeneratingAi] = useState(false);
+  const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  const getNextChapterNumber = useCallback(
+    (chapterList: Chapter[]) =>
+      String(
+        chapterList.reduce(
+          (highest, chapter) => Math.max(highest, chapter.chapter_number),
+          0
+        ) + 1
+      ),
+    []
+  );
+
+  const selectedChapter = React.useMemo(
+    () => chapters.find((chapter) => chapter.id === selectedChapterId) ?? null,
+    [chapters, selectedChapterId]
+  );
+
   const loadChapters = useCallback(async (): Promise<{
+    userId: string;
     title: string;
     chapters: Chapter[];
   } | null> => {
@@ -87,6 +112,7 @@ function ManageChaptersPageContent() {
     if (chaptersError) throw chaptersError;
 
     return {
+      userId: user.id,
       title: novel.title,
       chapters: (data ?? []) as Chapter[],
     };
@@ -102,18 +128,13 @@ function ManageChaptersPageContent() {
       try {
         const result = await loadChapters();
         if (result && !cancelled) {
+          setUserId(result.userId);
           setNovelTitle(result.title);
           setChapters(result.chapters);
           setCanManageChapters(true);
-          setChapterNumber(
-            String(
-              result.chapters.reduce(
-                (highest, chapter) =>
-                  Math.max(highest, chapter.chapter_number),
-                0
-              ) + 1
-            )
-          );
+          setOperation("add");
+          setSelectedChapterId("");
+          setChapterNumber(getNextChapterNumber(result.chapters));
         }
       } catch (error) {
         if (!cancelled) {
@@ -132,26 +153,55 @@ function ManageChaptersPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [loadChapters]);
+  }, [getNextChapterNumber, loadChapters]);
 
-  const resetForm = () => {
-    setEditingId(null);
-    setChapterNumber(
-      String(
-        chapters.reduce(
-          (highest, chapter) => Math.max(highest, chapter.chapter_number),
-          0
-        ) + 1
-      )
-    );
-    setTitle("");
-    setContent("");
+  const handleOperationChange = (nextOperation: ChapterRequestOperation) => {
+    setOperation(nextOperation);
     setErrorMessage(null);
     setSuccessMessage(null);
+
+    if (nextOperation === "add") {
+      setSelectedChapterId("");
+      setChapterNumber(getNextChapterNumber(chapters));
+      setTitle("");
+      setContent("");
+      return;
+    }
+
+    const firstChapter = chapters[0];
+    if (firstChapter) {
+      setSelectedChapterId(firstChapter.id);
+      setChapterNumber(String(firstChapter.chapter_number));
+      setTitle(firstChapter.title ?? "");
+      setContent(firstChapter.content);
+    } else {
+      setSelectedChapterId("");
+      setChapterNumber("");
+      setTitle("");
+      setContent("");
+    }
   };
 
-  const handleEdit = (chapter: Chapter) => {
-    setEditingId(chapter.id);
+  const handleSelectChapterToEdit = (chapterId: string) => {
+    setSelectedChapterId(chapterId);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    const targetChapter = chapters.find((chapter) => chapter.id === chapterId);
+    if (targetChapter) {
+      setChapterNumber(String(targetChapter.chapter_number));
+      setTitle(targetChapter.title ?? "");
+      setContent(targetChapter.content);
+    } else {
+      setChapterNumber("");
+      setTitle("");
+      setContent("");
+    }
+  };
+
+  const handleEditFromList = (chapter: Chapter) => {
+    setOperation("edit");
+    setSelectedChapterId(chapter.id);
     setChapterNumber(String(chapter.chapter_number));
     setTitle(chapter.title ?? "");
     setContent(chapter.content);
@@ -160,28 +210,129 @@ function ManageChaptersPageContent() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const handleGenerateChapterWithAi = async () => {
+    if (generatingAi || saving || !novelId) return;
+    if (remainingQuota !== null && remainingQuota <= 0) {
+      setErrorMessage(
+        `คุณใช้โควตาสร้างด้วย AI ครบ ${DAILY_CHAPTER_AI_LIMIT} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`
+      );
+      return;
+    }
+
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setGeneratingAi(true);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        router.replace(
+          `/Login?next=${encodeURIComponent(`/Novels/${novelId}/Manage`)}`
+        );
+        return;
+      }
+
+      const targetChapterNumber =
+        operation === "edit" && selectedChapter
+          ? selectedChapter.chapter_number
+          : undefined;
+
+      const response = await fetch("/api/ai/chapter-draft", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          novelId,
+          targetChapterNumber,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (typeof data.remaining === "number") {
+        setRemainingQuota(Math.max(0, data.remaining));
+      } else if (response.status === 429) {
+        setRemainingQuota(0);
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.message === "string"
+            ? data.message
+            : "AI สร้างตอนไม่สำเร็จ กรุณาลองใหม่"
+        );
+      }
+
+      if (typeof data.chapterNumber === "number" && operation === "add") {
+        setChapterNumber(String(data.chapterNumber));
+      }
+      if (typeof data.chapterTitle === "string") {
+        setTitle(data.chapterTitle);
+      }
+      if (typeof data.content === "string") {
+        setContent(data.content);
+      }
+
+      const readCount =
+        typeof data.readChaptersCount === "number" ? data.readChaptersCount : 0;
+      const nsfwWarning =
+        data.isNsfw === true
+          ? " (คำเตือน: AI ประเมินว่าเนื้อหาตอนนี้มีแนวโน้ม 18+/NSFW กรุณาตรวจสอบก่อนส่ง Ticket)"
+          : "";
+
+      setSuccessMessage(
+        `AI อ่านตอนก่อนหน้า ${readCount} ตอนและสร้างร่างตอนนี้ให้แล้ว กรุณาตรวจทานก่อนกดส่ง Ticket${nsfwWarning}`
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "AI สร้างตอนไม่สำเร็จ กรุณาลองใหม่"
+      );
+    } finally {
+      setGeneratingAi(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const parsedChapterNumber = Number(chapterNumber);
+    if (!userId || !novelId) {
+      setErrorMessage("ไม่พบข้อมูลผู้ใช้งานหรือรหัสนิยาย");
+      return;
+    }
+
+    if (operation === "edit" && !selectedChapter) {
+      setErrorMessage("กรุณาเลือกตอนที่ต้องการแก้ไข");
+      return;
+    }
+
+    const parsedChapterNumber =
+      operation === "edit" && selectedChapter
+        ? selectedChapter.chapter_number
+        : Number(chapterNumber);
+
     if (!Number.isInteger(parsedChapterNumber) || parsedChapterNumber < 1) {
       setErrorMessage("หมายเลขตอนต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป");
       return;
     }
 
-    if (!content.trim()) {
+    const trimmedContent = content.trim();
+    if (!trimmedContent) {
       setErrorMessage("กรุณากรอกเนื้อหาตอน");
       return;
     }
 
     if (
-      chapters.some(
-        (chapter) =>
-          chapter.chapter_number === parsedChapterNumber &&
-          chapter.id !== editingId
-      )
+      operation === "add" &&
+      chapters.some((chapter) => chapter.chapter_number === parsedChapterNumber)
     ) {
       setErrorMessage("มีหมายเลขตอนนี้แล้ว กรุณาใช้หมายเลขอื่น");
       return;
@@ -189,60 +340,42 @@ function ManageChaptersPageContent() {
 
     setSaving(true);
     try {
-      const chapterValues = {
-        chapter_number: parsedChapterNumber,
-        title: title.trim() || null,
-        content,
-        approval_status: "pending" as const,
-        published_at: new Date().toISOString(),
+      const isEditing = operation === "edit" && selectedChapter !== null;
+      const requestPayload: TicketRequest = {
+        kind: "manage_chapter",
+        operation: isEditing ? "edit" : "add",
+        novelId,
+        novelTitle: novelTitle || "นิยาย",
+        chapterId: isEditing ? selectedChapter.id : null,
+        chapterNumber: parsedChapterNumber,
+        chapterTitle: title.trim() || null,
+        content: trimmedContent,
       };
 
-      const result = editingId
-        ? await supabase
-            .from("chapters")
-            .update(chapterValues)
-            .eq("id", editingId)
-            .eq("novel_id", novelId)
-            .select(CHAPTER_SELECT)
-            .single()
-        : await supabase
-            .from("chapters")
-            .insert({
-              novel_id: novelId,
-              ...chapterValues,
-              views: 0,
-            })
-            .select(CHAPTER_SELECT)
-            .single();
+      const { error } = await supabase.from("tickets").insert({
+        user_id: userId,
+        type: "general",
+        target_id: null,
+        title: `${isEditing ? "คำขอแก้ไขตอน" : "คำขอเพิ่มตอน"}: ${novelTitle || "นิยาย"} ตอนที่ ${parsedChapterNumber}`,
+        details: JSON.stringify(requestPayload),
+        status: "pending",
+      });
 
-      if (result.error) throw result.error;
-      if (!result.data) throw new Error("บันทึกข้อมูลตอนไม่สำเร็จ");
+      if (error) throw error;
 
-      const savedChapter = result.data as Chapter;
-      const updatedChapters = [
-        ...chapters.filter((chapter) => chapter.id !== savedChapter.id),
-        savedChapter,
-      ].sort((a, b) => a.chapter_number - b.chapter_number);
-      setChapters(updatedChapters);
       setSuccessMessage(
-        editingId
-          ? "ส่งการแก้ไขตอนให้แอดมินตรวจสอบแล้ว"
-          : "ส่งตอนใหม่ให้แอดมินตรวจสอบแล้ว"
+        isEditing
+          ? "ส่งคำขอแก้ไขตอนเข้า Tickets เรียบร้อยแล้ว รอแอดมินตรวจสอบ"
+          : "ส่งคำขอเพิ่มตอนเข้า Tickets เรียบร้อยแล้ว รอแอดมินตรวจสอบ"
       );
-      setEditingId(null);
+      setOperation("add");
+      setSelectedChapterId("");
       setTitle("");
       setContent("");
-      setChapterNumber(
-        String(
-          updatedChapters.reduce(
-            (highest, chapter) => Math.max(highest, chapter.chapter_number),
-            0
-          ) + 1
-        )
-      );
+      setChapterNumber(getNextChapterNumber(chapters));
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : "บันทึกข้อมูลตอนไม่สำเร็จ"
+        error instanceof Error ? error.message : "ส่งคำขอจัดการตอนไม่สำเร็จ"
       );
     } finally {
       setSaving(false);
@@ -275,16 +408,19 @@ function ManageChaptersPageContent() {
     );
   }
 
+  const isQuotaExhausted = remainingQuota !== null && remainingQuota <= 0;
+  const isEditingMode = operation === "edit";
+
   return (
     <main className="min-h-screen bg-[#1c2128] px-4 py-8 text-gray-100 sm:py-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link
-              href={`/Novels/${novelId}`}
+              href="/Profile?tab=tickets"
               className="text-sm text-orange-300 hover:underline"
             >
-              ← กลับไปหน้าเรื่อง
+              ← กลับไปหน้า Tickets ในโปรไฟล์
             </Link>
             <h1 className="mt-2 text-xl font-bold sm:text-2xl">
               จัดการตอน{novelTitle ? `: ${novelTitle}` : ""}
@@ -308,15 +444,101 @@ function ManageChaptersPageContent() {
             role="status"
             className="rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-4 py-3 text-sm text-emerald-200"
           >
-            {successMessage}
+            {successMessage}{" "}
+            <Link
+              href="/Profile?tab=tickets"
+              className="font-semibold underline hover:text-emerald-100"
+            >
+              ดูสถานะที่แท็บ Tickets
+            </Link>
           </p>
         )}
 
         <section className="rounded-2xl bg-[#d3d5d8] p-5 text-gray-900 shadow-xl sm:p-8">
-          <h2 className="mb-5 text-lg font-bold">
-            {editingId ? "แก้ไขข้อมูลตอน" : "เพิ่มตอนใหม่"}
-          </h2>
+          <div className="mb-5 flex items-start justify-between gap-3">
+            <h2 className="text-lg font-bold">
+              {isEditingMode ? "ขอแก้ไขตอน" : "ขอเพิ่มตอน"}
+            </h2>
+            <div className="flex flex-col items-end gap-1">
+              <button
+                type="button"
+                onClick={() => void handleGenerateChapterWithAi()}
+                disabled={generatingAi || saving || isQuotaExhausted}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+              >
+                <span>✦</span>
+                <span>
+                  {generatingAi ? "กำลังสร้างตอน..." : "AI สร้างตอน"}
+                </span>
+              </button>
+              <span className="text-[11px] font-medium text-gray-700">
+                โควตาวันนี้:{" "}
+                {remainingQuota !== null
+                  ? `${remainingQuota}/${DAILY_CHAPTER_AI_LIMIT} ครั้ง`
+                  : `สูงสุด ${DAILY_CHAPTER_AI_LIMIT} ครั้ง/วัน`}
+              </span>
+            </div>
+          </div>
+
           <form onSubmit={handleSubmit} className="space-y-4">
+            <div
+              className={`grid gap-4 ${
+                isEditingMode ? "sm:grid-cols-2" : "sm:grid-cols-1"
+              }`}
+            >
+              <div>
+                <label
+                  htmlFor="chapter-operation"
+                  className="mb-1 block text-sm font-bold"
+                >
+                  รายการที่ต้องการ
+                </label>
+                <select
+                  id="chapter-operation"
+                  value={operation}
+                  onChange={(event) =>
+                    handleOperationChange(
+                      event.target.value as ChapterRequestOperation
+                    )
+                  }
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                >
+                  <option value="add">ขอเพิ่มตอน</option>
+                  <option value="edit" disabled={chapters.length === 0}>
+                    ขอแก้ไขตอน
+                  </option>
+                </select>
+              </div>
+
+              {isEditingMode && (
+                <div>
+                  <label
+                    htmlFor="chapter-select-edit"
+                    className="mb-1 block text-sm font-bold"
+                  >
+                    เลือกตอนที่ต้องการแก้ไข
+                  </label>
+                  <select
+                    id="chapter-select-edit"
+                    required
+                    value={selectedChapterId}
+                    onChange={(event) =>
+                      handleSelectChapterToEdit(event.target.value)
+                    }
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    <option value="">-- เลือกตอนที่มีอยู่ --</option>
+                    {chapters.map((chapter) => (
+                      <option key={chapter.id} value={chapter.id}>
+                        ตอนที่ {chapter.chapter_number}
+                        {chapter.title ? ` - ${chapter.title}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-[150px_1fr]">
               <div>
                 <label
@@ -331,9 +553,20 @@ function ManageChaptersPageContent() {
                   min="1"
                   step="1"
                   required
-                  value={chapterNumber}
-                  onChange={(event) => setChapterNumber(event.target.value)}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  disabled={isEditingMode}
+                  value={
+                    isEditingMode
+                      ? selectedChapter
+                        ? String(selectedChapter.chapter_number)
+                        : ""
+                      : chapterNumber
+                  }
+                  onChange={(event) => {
+                    if (!isEditingMode) {
+                      setChapterNumber(event.target.value);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-700"
                 />
               </div>
               <div>
@@ -373,23 +606,23 @@ function ManageChaptersPageContent() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || generatingAi}
                 className="rounded-lg bg-[#0878df] px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
               >
                 {saving
-                  ? "กำลังบันทึก..."
-                  : editingId
-                    ? "บันทึกการแก้ไข"
-                    : "เพิ่มตอน"}
+                  ? "กำลังส่ง Ticket..."
+                  : isEditingMode
+                    ? "ส่งคำขอแก้ไขตอน"
+                    : "ส่งคำขอเพิ่มตอน"}
               </button>
-              {editingId && (
+              {isEditingMode && (
                 <button
                   type="button"
-                  onClick={resetForm}
-                  disabled={saving}
+                  onClick={() => handleOperationChange("add")}
+                  disabled={saving || generatingAi}
                   className="rounded-lg bg-gray-600 px-5 py-2 text-sm font-bold text-white transition hover:bg-gray-700 disabled:opacity-50"
                 >
-                  ยกเลิกการแก้ไข
+                  สลับกลับไปขอเพิ่มตอน
                 </button>
               )}
             </div>
@@ -397,10 +630,10 @@ function ManageChaptersPageContent() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold">รายการตอน</h2>
+          <h2 className="text-lg font-bold">รายการตอนที่มีอยู่</h2>
           {chapters.length === 0 ? (
             <div className="rounded-xl border border-gray-700 bg-[#252b33] p-6 text-center text-sm text-gray-400">
-              ยังไม่มีตอน เริ่มเพิ่มตอนแรกได้จากแบบฟอร์มด้านบน
+              ยังไม่มีตอน เริ่มส่งคำขอเพิ่มตอนแรกได้จากแบบฟอร์มด้านบน
             </div>
           ) : (
             chapters.map((chapter) => (
@@ -427,7 +660,8 @@ function ManageChaptersPageContent() {
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-gray-400">
-                    ส่งเมื่อ {new Date(chapter.published_at).toLocaleDateString("th-TH")}
+                    ส่งเมื่อ{" "}
+                    {new Date(chapter.published_at).toLocaleDateString("th-TH")}
                     {" · "}วิว {chapter.views}
                   </p>
                 </div>
@@ -447,10 +681,10 @@ function ManageChaptersPageContent() {
                   )}
                   <button
                     type="button"
-                    onClick={() => handleEdit(chapter)}
+                    onClick={() => handleEditFromList(chapter)}
                     className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
                   >
-                    แก้ไข
+                    นำมาร่างแก้ไข
                   </button>
                 </div>
               </article>

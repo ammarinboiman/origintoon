@@ -15,6 +15,9 @@ import {
   ExternalLink,
   Search,
   Send,
+  ShieldAlert,
+  FileText,
+  X,
 } from "lucide-react";
 import AdminNavbar from "@/components/AdminNavbar";
 import ExpandableSynopsis from "@/components/ExpandableSynopsis";
@@ -26,6 +29,17 @@ import {
 
 type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
+type AiRiskLevel = "low" | "medium" | "high";
+
+interface AiScreeningResult {
+  riskLevel: AiRiskLevel;
+  statusLabel: string;
+  copyrightSummary: string;
+  legalRiskSummary: string;
+  flags: string[];
+  summary: string;
+  checkedAt: string;
+}
 
 interface ProfileRow {
   id: string;
@@ -100,6 +114,7 @@ interface AdminDashboardData {
   tickets: TicketRow[];
   comments: CommentRow[];
   users: ProfileRow[];
+  screenings?: Record<string, AiScreeningResult>;
 }
 
 type ActionModalState =
@@ -130,6 +145,83 @@ type ActionModalState =
     }
   | null;
 
+interface ReviewModalState {
+  itemTitle: string;
+  screening: AiScreeningResult;
+}
+
+function AiStatusBadgeAndButton({
+  itemTitle,
+  screening,
+  isPending,
+  onOpenReview,
+}: {
+  itemTitle: string;
+  screening?: AiScreeningResult;
+  isPending: boolean;
+  onOpenReview: (payload: ReviewModalState) => void;
+}) {
+  if (!isPending) return null;
+
+  if (!screening) {
+    return (
+      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-600">
+        กำลังรอผลกรองจาก AI...
+      </span>
+    );
+  }
+
+  const isRisky =
+    screening.riskLevel === "high" || screening.riskLevel === "medium";
+
+  const badgeClass =
+    screening.riskLevel === "high"
+      ? "bg-red-950/90 text-red-200 border-red-600"
+      : screening.riskLevel === "medium"
+        ? "bg-amber-950/90 text-amber-200 border-amber-600"
+        : "bg-emerald-950/90 text-emerald-200 border-emerald-600";
+
+  const statusText =
+    screening.statusLabel ||
+    (screening.riskLevel === "high"
+      ? "สุ่มเสี่ยงสูง — ควรตรวจละเอียด"
+      : screening.riskLevel === "medium"
+        ? "มีจุดสุ่มเสี่ยง — ควรระวัง"
+        : "ผ่านการกรองเบื้องต้น");
+
+  const buttonText = isRisky
+    ? "อ่านรีวิวจาก AI (จุดควรระวัง)"
+    : "อ่านรีวิวจาก AI";
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-bold ${badgeClass}`}
+      >
+        {isRisky ? (
+          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span>{statusText}</span>
+      </span>
+
+      <button
+        type="button"
+        onClick={() => onOpenReview({ itemTitle, screening })}
+        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-white transition cursor-pointer ${
+          isRisky
+            ? "bg-violet-700 hover:bg-violet-600"
+            : "bg-slate-700 hover:bg-slate-600"
+        }`}
+      >
+        <FileText className="w-3.5 h-3.5 shrink-0" />
+        <span>{buttonText}</span>
+      </button>
+    </div>
+  );
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [authChecking, setAuthChecking] = useState(true);
@@ -143,6 +235,9 @@ export default function AdminDashboardPage() {
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [users, setUsers] = useState<ProfileRow[]>([]);
+  const [screeningsByKey, setScreeningsByKey] = useState<
+    Record<string, AiScreeningResult>
+  >({});
 
   const [novelFilter, setNovelFilter] = useState<"all" | ApprovalStatus>("pending");
   const [chapterFilter, setChapterFilter] =
@@ -156,7 +251,7 @@ export default function AdminDashboardPage() {
     text: string;
   } | null>(null);
 
-  // Modal กรอกเหตุผลส่งข้อความทางเดียวจากแอดมิน
+  const [reviewModal, setReviewModal] = useState<ReviewModalState | null>(null);
   const [actionModal, setActionModal] = useState<ActionModalState>(null);
   const [reasonNote, setReasonNote] = useState("");
 
@@ -189,7 +284,6 @@ export default function AdminDashboardPage() {
     [router]
   );
 
-  // 2. โหลดข้อมูลทั้งหมดสำหรับหลังบ้าน
   const fetchAllAdminData = useCallback(async () => {
     setLoadingData(true);
     try {
@@ -199,6 +293,7 @@ export default function AdminDashboardPage() {
       setTickets(data.tickets);
       setComments(data.comments);
       setUsers(data.users);
+      setScreeningsByKey(data.screenings ?? {});
     } catch (err) {
       setFeedback({
         type: "error",
@@ -221,7 +316,6 @@ export default function AdminDashboardPage() {
     return () => window.clearTimeout(loadTimer);
   }, [fetchAllAdminData]);
 
-  // อนุมัตินิยาย
   const handleApproveNovel = async (novel: NovelRow) => {
     setFeedback(null);
     setBusyId(novel.id);
@@ -272,7 +366,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // ยืนยันการไม่อนุมัติ / ลบนิยาย / ลบคอมเมนต์ พร้อมเหตุผล
   const handleConfirmActionWithNote = async (
     e: React.FormEvent<HTMLFormElement>
   ) => {
@@ -433,9 +526,9 @@ export default function AdminDashboardPage() {
   const pendingNovelsCount = novels.filter(
     (n) => n.approval_status === "pending"
   ).length;
-  const pendingChaptersCount = chapters.filter(
-    (chapter) => chapter.approval_status === "pending"
-  ).length + legacyChapterRequests.length;
+  const pendingChaptersCount =
+    chapters.filter((chapter) => chapter.approval_status === "pending").length +
+    legacyChapterRequests.length;
   const pendingTicketsCount = tickets.filter(
     (t) => t.status === "pending"
   ).length;
@@ -453,8 +546,7 @@ export default function AdminDashboardPage() {
 
   const filteredChapters = chapters.filter((chapter) => {
     const matchStatus =
-      chapterFilter === "all" ||
-      chapter.approval_status === chapterFilter;
+      chapterFilter === "all" || chapter.approval_status === chapterFilter;
     const q = searchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
@@ -480,7 +572,6 @@ export default function AdminDashboardPage() {
       <AdminNavbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* สรุปตัวเลขสำคัญ */}
         <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5">
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">
             <p className="text-xs text-gray-400">นิยายรออนุมัติ</p>
@@ -514,7 +605,6 @@ export default function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* แถบแจ้งเตือนผลลัพธ์ */}
         {feedback && (
           <div
             role="status"
@@ -528,14 +618,13 @@ export default function AdminDashboardPage() {
             <button
               type="button"
               onClick={() => setFeedback(null)}
-              className="text-xs underline opacity-80 hover:opacity-100"
+              className="text-xs underline opacity-80 hover:opacity-100 cursor-pointer"
             >
               ปิด
             </button>
           </div>
         )}
 
-        {/* แถบเลือกเมนูจัดการ + ช่องค้นหา */}
         <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-[#1e2530] border border-gray-700/70 rounded-xl p-3">
           <div className="flex flex-wrap gap-2">
             <button
@@ -616,14 +705,12 @@ export default function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* เนื้อหาแต่ละแท็บ */}
         {loadingData ? (
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-10 text-center text-sm text-gray-400">
-            กำลังโหลดข้อมูลจากฐานข้อมูล...
+            กำลังโหลดข้อมูลและให้ AI กรองรายการรออนุมัติ...
           </div>
         ) : (
           <>
-            {/* แท็บ 1: อนุมัติ / จัดการนิยาย */}
             {activeTab === "novels" && (
               <section className="space-y-4">
                 <div className="flex flex-wrap gap-2">
@@ -656,103 +743,122 @@ export default function AdminDashboardPage() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {filteredNovels.map((novel) => (
-                      <div
-                        key={novel.id}
-                        className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
-                                novel.approval_status === "approved"
-                                  ? "bg-green-950 text-green-300 border border-green-700"
-                                  : novel.approval_status === "rejected"
-                                  ? "bg-red-950 text-red-300 border border-red-700"
-                                  : "bg-amber-950 text-amber-300 border border-amber-700"
-                              }`}
-                            >
-                              {novel.approval_status}
-                            </span>
-                            {novel.is_nsfw && (
-                              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-pink-950 text-pink-300 border border-pink-700">
-                                18+
+                    {filteredNovels.map((novel) => {
+                      const novelScreening = screeningsByKey[`novel:${novel.id}`];
+
+                      return (
+                        <div
+                          key={novel.id}
+                          className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                        >
+                          <div className="space-y-1.5 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                                  novel.approval_status === "approved"
+                                    ? "bg-green-950 text-green-300 border border-green-700"
+                                    : novel.approval_status === "rejected"
+                                      ? "bg-red-950 text-red-300 border border-red-700"
+                                      : "bg-amber-950 text-amber-300 border border-amber-700"
+                                }`}
+                              >
+                                {novel.approval_status}
                               </span>
+                              {novel.is_nsfw && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-pink-950 text-pink-300 border border-pink-700">
+                                  18+
+                                </span>
+                              )}
+                              <h2 className="text-base font-bold text-white">
+                                {novel.title}
+                              </h2>
+                            </div>
+
+                            <p className="text-xs text-gray-300">
+                              นามปากกา/ผู้เขียน:{" "}
+                              <span className="font-semibold text-[#FFEBCD]">
+                                {novel.providers?.name ||
+                                  novel.author ||
+                                  "ไม่ระบุ"}
+                              </span>{" "}
+                              • ส่งเมื่อ{" "}
+                              {new Date(novel.created_at).toLocaleString("th-TH")}
+                            </p>
+
+                            {novel.synopsis && (
+                              <ExpandableSynopsis
+                                text={novel.synopsis}
+                                className="max-w-3xl text-xs text-gray-400"
+                              />
                             )}
-                            <h2 className="text-base font-bold text-white">
-                              {novel.title}
-                            </h2>
+
+                            <AiStatusBadgeAndButton
+                              itemTitle={`เรื่อง: ${novel.title}`}
+                              screening={novelScreening}
+                              isPending={novel.approval_status === "pending"}
+                              onOpenReview={setReviewModal}
+                            />
                           </div>
 
-                          <p className="text-xs text-gray-300">
-                            นามปากกา/ผู้เขียน:{" "}
-                            <span className="font-semibold text-[#FFEBCD]">
-                              {novel.providers?.name || novel.author || "ไม่ระบุ"}
-                            </span>{" "}
-                            • ส่งเมื่อ{" "}
-                            {new Date(novel.created_at).toLocaleString("th-TH")}
-                          </p>
-
-                          {novel.synopsis && (
-                            <ExpandableSynopsis
-                              text={novel.synopsis}
-                              className="max-w-3xl text-xs text-gray-400"
-                            />
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <Link
-                            href={`/Novels/${novel.id}?preview=1`}
-                            target="_blank"
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>ดูหน้าเรื่อง</span>
-                          </Link>
-
-                          {novel.approval_status !== "approved" && (
-                            <button
-                              type="button"
-                              disabled={busyId === novel.id}
-                              onClick={() => handleApproveNovel(novel)}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <Link
+                              href={`/Novels/${novel.id}?preview=1`}
+                              target="_blank"
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>อนุมัติ</span>
-                            </button>
-                          )}
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>ดูหน้าเรื่อง</span>
+                            </Link>
 
-                          {novel.approval_status !== "rejected" && (
+                            {novel.approval_status !== "approved" && (
+                              <button
+                                type="button"
+                                disabled={busyId === novel.id}
+                                onClick={() => handleApproveNovel(novel)}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>อนุมัติ</span>
+                              </button>
+                            )}
+
+                            {novel.approval_status !== "rejected" && (
+                              <button
+                                type="button"
+                                disabled={busyId === novel.id}
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "reject_novel",
+                                    novel,
+                                  });
+                                }}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>ไม่อนุมัติ</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               disabled={busyId === novel.id}
                               onClick={() => {
                                 setReasonNote("");
-                                setActionModal({ mode: "reject_novel", novel });
+                                setActionModal({
+                                  mode: "delete_novel",
+                                  novel,
+                                });
                               }}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                             >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>ไม่อนุมัติ</span>
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>ลบนิยาย</span>
                             </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={busyId === novel.id}
-                            onClick={() => {
-                              setReasonNote("");
-                              setActionModal({ mode: "delete_novel", novel });
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>ลบนิยาย</span>
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -791,173 +897,201 @@ export default function AdminDashboardPage() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {filteredChapters.map((chapter) => (
-                      <div
-                        key={chapter.id}
-                        className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
-                                chapter.approval_status === "approved"
-                                  ? "bg-green-950 text-green-300 border border-green-700"
-                                  : chapter.approval_status === "rejected"
-                                    ? "bg-red-950 text-red-300 border border-red-700"
-                                    : "bg-amber-950 text-amber-300 border border-amber-700"
-                              }`}
-                            >
-                              {chapter.approval_status}
-                            </span>
-                            <h2 className="text-base font-bold text-white">
-                              ตอนที่ {chapter.chapter_number}
-                              {chapter.title ? ` - ${chapter.title}` : ""}
-                            </h2>
+                    {filteredChapters.map((chapter) => {
+                      const chapterScreening =
+                        screeningsByKey[`chapter:${chapter.id}`];
+
+                      return (
+                        <div
+                          key={chapter.id}
+                          className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                        >
+                          <div className="space-y-1.5 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                                  chapter.approval_status === "approved"
+                                    ? "bg-green-950 text-green-300 border border-green-700"
+                                    : chapter.approval_status === "rejected"
+                                      ? "bg-red-950 text-red-300 border border-red-700"
+                                      : "bg-amber-950 text-amber-300 border border-amber-700"
+                                }`}
+                              >
+                                {chapter.approval_status}
+                              </span>
+                              <h2 className="text-base font-bold text-white">
+                                ตอนที่ {chapter.chapter_number}
+                                {chapter.title ? ` - ${chapter.title}` : ""}
+                              </h2>
+                            </div>
+                            <p className="text-xs text-gray-300">
+                              เรื่อง:{" "}
+                              <span className="font-semibold text-[#FFEBCD]">
+                                {chapter.novels?.title || "ไม่พบชื่อเรื่อง"}
+                              </span>{" "}
+                              • ส่งเมื่อ{" "}
+                              {new Date(chapter.published_at).toLocaleString(
+                                "th-TH"
+                              )}
+                            </p>
+
+                            <AiStatusBadgeAndButton
+                              itemTitle={`${chapter.novels?.title || "นิยาย"} — ตอนที่ ${chapter.chapter_number}${chapter.title ? ` - ${chapter.title}` : ""}`}
+                              screening={chapterScreening}
+                              isPending={chapter.approval_status === "pending"}
+                              onOpenReview={setReviewModal}
+                            />
                           </div>
-                          <p className="text-xs text-gray-300">
-                            เรื่อง:{" "}
-                            <span className="font-semibold text-[#FFEBCD]">
-                              {chapter.novels?.title || "ไม่พบชื่อเรื่อง"}
-                            </span>{" "}
-                            • ส่งเมื่อ{" "}
-                            {new Date(chapter.published_at).toLocaleString("th-TH")}
-                          </p>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <Link
-                            href={`/Novels/${chapter.novel_id}/Chapters/${chapter.chapter_number}?preview=1`}
-                            target="_blank"
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>ดูตอน</span>
-                          </Link>
-
-                          {chapter.approval_status !== "approved" && (
-                            <button
-                              type="button"
-                              disabled={busyId === chapter.id}
-                              onClick={() => handleApproveChapter(chapter)}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <Link
+                              href={`/Novels/${chapter.novel_id}/Chapters/${chapter.chapter_number}?preview=1`}
+                              target="_blank"
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2a3342] hover:bg-[#364154] text-xs font-semibold text-gray-200 transition"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>อนุมัติ</span>
-                            </button>
-                          )}
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>ดูตอน</span>
+                            </Link>
 
-                          {chapter.approval_status !== "rejected" && (
+                            {chapter.approval_status !== "approved" && (
+                              <button
+                                type="button"
+                                disabled={busyId === chapter.id}
+                                onClick={() => handleApproveChapter(chapter)}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>อนุมัติ</span>
+                              </button>
+                            )}
+
+                            {chapter.approval_status !== "rejected" && (
+                              <button
+                                type="button"
+                                disabled={busyId === chapter.id}
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "reject_chapter",
+                                    chapter,
+                                  });
+                                }}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>ไม่อนุมัติ</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               disabled={busyId === chapter.id}
                               onClick={() => {
                                 setReasonNote("");
                                 setActionModal({
-                                  mode: "reject_chapter",
+                                  mode: "delete_chapter",
                                   chapter,
+                                });
+                              }}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>ลบตอน</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {filteredLegacyChapterRequests.map(({ ticket, request }) => {
+                      const reqScreening =
+                        screeningsByKey[`ticket:${ticket.id}`];
+
+                      return (
+                        <div
+                          key={ticket.id}
+                          className="bg-[#1e2530] border border-amber-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                        >
+                          <div className="space-y-1.5 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded text-[11px] font-bold uppercase bg-amber-950 text-amber-300 border border-amber-700">
+                                pending
+                              </span>
+                              <h2 className="text-base font-bold text-white">
+                                ตอนที่ {request.chapterNumber}
+                                {request.chapterTitle
+                                  ? ` - ${request.chapterTitle}`
+                                  : ""}
+                              </h2>
+                              <span className="text-xs text-amber-200">
+                                คำขอจากหน้า Manage
+                              </span>
+                            </div>
+                            <p className="text-xs text-gray-300">
+                              เรื่อง:{" "}
+                              <span className="font-semibold text-[#FFEBCD]">
+                                {request.novelTitle}
+                              </span>{" "}
+                              •{" "}
+                              {request.operation === "add"
+                                ? "ขอเพิ่มตอน"
+                                : "ขอแก้ไขตอน"}{" "}
+                              • ส่งเมื่อ{" "}
+                              {new Date(ticket.created_at).toLocaleString(
+                                "th-TH"
+                              )}
+                            </p>
+
+                            <AiStatusBadgeAndButton
+                              itemTitle={`${request.novelTitle} — ตอนที่ ${request.chapterNumber}${request.chapterTitle ? ` - ${request.chapterTitle}` : ""}`}
+                              screening={reqScreening}
+                              isPending={ticket.status === "pending"}
+                              onOpenReview={setReviewModal}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busyId === ticket.id}
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({
+                                  mode: "respond_ticket",
+                                  ticket,
+                                  decision: "approve",
+                                });
+                              }}
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>ดำเนินการ</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === ticket.id}
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({
+                                  mode: "respond_ticket",
+                                  ticket,
+                                  decision: "reject",
                                 });
                               }}
                               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
-                              <span>ไม่อนุมัติ</span>
+                              <span>ปฏิเสธ</span>
                             </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={busyId === chapter.id}
-                            onClick={() => {
-                              setReasonNote("");
-                              setActionModal({
-                                mode: "delete_chapter",
-                                chapter,
-                              });
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>ลบตอน</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                    {filteredLegacyChapterRequests.map(({ ticket, request }) => (
-                      <div
-                        key={ticket.id}
-                        className="bg-[#1e2530] border border-amber-700/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded text-[11px] font-bold uppercase bg-amber-950 text-amber-300 border border-amber-700">
-                              pending
-                            </span>
-                            <h2 className="text-base font-bold text-white">
-                              ตอนที่ {request.chapterNumber}
-                              {request.chapterTitle
-                                ? ` - ${request.chapterTitle}`
-                                : ""}
-                            </h2>
-                            <span className="text-xs text-amber-200">
-                              คำขอเดิมจาก Tickets
-                            </span>
                           </div>
-                          <p className="text-xs text-gray-300">
-                            เรื่อง:{" "}
-                            <span className="font-semibold text-[#FFEBCD]">
-                              {request.novelTitle}
-                            </span>{" "}
-                            •{" "}
-                            {request.operation === "add"
-                              ? "ขอเพิ่มตอน"
-                              : "ขอแก้ไขตอน"}{" "}
-                            • ส่งเมื่อ{" "}
-                            {new Date(ticket.created_at).toLocaleString("th-TH")}
-                          </p>
                         </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={busyId === ticket.id}
-                            onClick={() => {
-                              setReasonNote("");
-                              setActionModal({
-                                mode: "respond_ticket",
-                                ticket,
-                                decision: "approve",
-                              });
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>ดำเนินการ</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyId === ticket.id}
-                            onClick={() => {
-                              setReasonNote("");
-                              setActionModal({
-                                mode: "respond_ticket",
-                                ticket,
-                                decision: "reject",
-                              });
-                            }}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50"
-                          >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>ปฏิเสธ</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
             )}
 
-            {/* แท็บ 2: ประวัติคำขอและข้อความแจ้งเตือนทางเดียว (tickets) */}
             {activeTab === "tickets" && (
               <section className="space-y-3">
                 {tickets.length === 0 ? (
@@ -988,104 +1122,91 @@ export default function AdminDashboardPage() {
                         : t.status === "approved"
                           ? "border-green-700 bg-green-950 text-green-300"
                           : "border-red-700 bg-red-950 text-red-300";
+
+                    const isChapterManageTicket =
+                      t.type === "general" &&
+                      t.status === "pending" &&
+                      ticketRequest?.kind === "manage_chapter";
+                    const ticketScreening = screeningsByKey[`ticket:${t.id}`];
+
                     return (
-                    <div
-                      key={t.id}
-                      className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 space-y-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded bg-gray-700 text-[11px] font-semibold">
-                            {requestLabel ? `คำขอ: ${requestLabel}` : t.type}
+                      <div
+                        key={t.id}
+                        className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-gray-700 text-[11px] font-semibold">
+                              {requestLabel
+                                ? `คำขอ: ${requestLabel}`
+                                : t.type}
+                            </span>
+                            <span
+                              className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${ticketStatusClass}`}
+                            >
+                              {ticketStatusLabel}
+                            </span>
+                            <h3 className="text-sm font-bold text-white">
+                              {t.title}
+                            </h3>
+                          </div>
+                          <span className="text-xs text-gray-400">
+                            ผู้รับ:{" "}
+                            {t.profiles?.display_name || t.user_id.slice(0, 8)}{" "}
+                            • {new Date(t.created_at).toLocaleString("th-TH")}
                           </span>
-                          <span
-                            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${ticketStatusClass}`}
-                          >
-                            {ticketStatusLabel}
-                          </span>
-                          <h3 className="text-sm font-bold text-white">
-                            {t.title}
-                          </h3>
                         </div>
-                        <span className="text-xs text-gray-400">
-                          ผู้รับ: {t.profiles?.display_name || t.user_id.slice(0, 8)} •{" "}
-                          {new Date(t.created_at).toLocaleString("th-TH")}
-                        </span>
-                      </div>
 
-                      {t.details && (
-                        <div className="space-y-3 text-xs text-gray-300">
-                          {ticketRequest?.kind === "edit_novel" &&
-                          ticketRequest.coverUrl ? (
-                            <>
-                              <p className="whitespace-pre-wrap break-words">
-                                {ticketDetailsHeading}
-                              </p>
-                              <Image
-                                src={ticketRequest.coverUrl}
-                                alt="ภาพปกที่ขอแก้ไข"
-                                width={120}
-                                height={160}
-                                unoptimized
-                                className="rounded-lg border border-gray-600 object-cover"
-                              />
-                              {ticketDetailsBody.length > 0 && (
+                        {t.details && (
+                          <div className="space-y-3 text-xs text-gray-300">
+                            {ticketRequest?.kind === "edit_novel" &&
+                            ticketRequest.coverUrl ? (
+                              <>
                                 <p className="whitespace-pre-wrap break-words">
-                                  {ticketDetailsBody.join("\n")}
+                                  {ticketDetailsHeading}
                                 </p>
-                              )}
-                            </>
-                          ) : (
-                          <p className="whitespace-pre-wrap break-words">
-                              {ticketDetailsText}
-                          </p>
-                          )}
-                        </div>
-                      )}
+                                <Image
+                                  src={ticketRequest.coverUrl}
+                                  alt="ภาพปกที่ขอแก้ไข"
+                                  width={120}
+                                  height={160}
+                                  unoptimized
+                                  className="rounded-lg border border-gray-600 object-cover"
+                                />
+                                {ticketDetailsBody.length > 0 && (
+                                  <p className="whitespace-pre-wrap break-words">
+                                    {ticketDetailsBody.join("\n")}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <p className="whitespace-pre-wrap break-words">
+                                {ticketDetailsText}
+                              </p>
+                            )}
+                          </div>
+                        )}
 
-                      {t.admin_note && (
-                        <div className="rounded-lg bg-[#141920] border border-orange-500/40 px-3 py-2 text-xs text-orange-200">
-                          <span className="font-bold text-[#f97316]">
-                            ข้อความจากแอดมิน:{" "}
-                          </span>
-                          {t.admin_note}
-                        </div>
-                      )}
+                        {isChapterManageTicket && (
+                          <AiStatusBadgeAndButton
+                            itemTitle={t.title}
+                            screening={ticketScreening}
+                            isPending={t.status === "pending"}
+                            onOpenReview={setReviewModal}
+                          />
+                        )}
 
-                      {t.type === "general" && t.status === "pending" && (
-                        <div className="flex flex-wrap justify-end gap-2">
-                          {ticketRequest && requestLabel ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReasonNote("");
-                                  setActionModal({
-                                    mode: "respond_ticket",
-                                    ticket: t,
-                                    decision: "approve",
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600"
-                              >
-                                ดำเนินการและปิด
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReasonNote("");
-                                  setActionModal({
-                                    mode: "respond_ticket",
-                                    ticket: t,
-                                    decision: "reject",
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-600"
-                              >
-                                ปฏิเสธคำขอ
-                              </button>
-                            </>
-                          ) : (
+                        {t.admin_note && (
+                          <div className="rounded-lg bg-[#141920] border border-orange-500/40 px-3 py-2 text-xs text-orange-200">
+                            <span className="font-bold text-[#f97316]">
+                              ข้อความจากแอดมิน:{" "}
+                            </span>
+                            {t.admin_note}
+                          </div>
+                        )}
+
+                        {t.type === "general" && t.status === "pending" && (
+                          <div className="flex flex-wrap justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => {
@@ -1093,25 +1214,53 @@ export default function AdminDashboardPage() {
                                 setActionModal({
                                   mode: "respond_ticket",
                                   ticket: t,
-                                  decision: null,
+                                  decision: "approve",
                                 });
                               }}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#f97316] px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-600"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 cursor-pointer"
                             >
-                              <Send className="h-3.5 w-3.5" />
-                              ตอบกลับและปิด Ticket
+                              ดำเนินการและปิด
                             </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReasonNote("");
+                                setActionModal({
+                                  mode: "respond_ticket",
+                                  ticket: t,
+                                  decision: "reject",
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-600 cursor-pointer"
+                            >
+                              ปฏิเสธคำขอ
+                            </button>
+                            {!ticketRequest && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket: t,
+                                    decision: null,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f97316] px-3 py-2 text-xs font-semibold text-white transition hover:bg-orange-600 cursor-pointer"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                ตอบกลับและปิด Ticket
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     );
                   })
                 )}
               </section>
             )}
 
-            {/* แท็บ 3: จัดการคอมเมนต์ที่ไม่เหมาะสม */}
             {activeTab === "comments" && (
               <section className="space-y-3">
                 {comments.length === 0 ? (
@@ -1157,7 +1306,6 @@ export default function AdminDashboardPage() {
               </section>
             )}
 
-            {/* แท็บ 4: จัดการผู้ใช้และ Role */}
             {activeTab === "users" && (
               <section className="bg-[#1e2530] border border-gray-700/70 rounded-xl overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs sm:text-sm">
@@ -1186,8 +1334,8 @@ export default function AdminDashboardPage() {
                               u.role === "admin"
                                 ? "bg-orange-950 text-orange-300 border border-orange-700"
                                 : u.role === "translator"
-                                ? "bg-sky-950 text-sky-300 border border-sky-700"
-                                : "bg-gray-800 text-gray-300"
+                                  ? "bg-sky-950 text-sky-300 border border-sky-700"
+                                  : "bg-gray-800 text-gray-300"
                             }`}
                           >
                             {u.role}
@@ -1203,11 +1351,125 @@ export default function AdminDashboardPage() {
         )}
       </main>
 
-      {/* Modal กรอกเหตุผลเพื่อส่งข้อความทางเดียวจากแอดมิน */}
+      {reviewModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
+          onClick={() => setReviewModal(null)}
+        >
+          <div
+            className="w-full max-w-lg bg-[#1e293b] border border-gray-600 rounded-xl p-5 text-white shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-violet-300">
+                  รีวิวการคัดกรองเบื้องต้นจาก AI
+                </p>
+                <h2 className="text-base font-bold text-white mt-0.5">
+                  {reviewModal.itemTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewModal(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                aria-label="ปิดหน้าต่างรีวิว"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-2.5 py-1 rounded border text-xs font-bold ${
+                  reviewModal.screening.riskLevel === "high"
+                    ? "bg-red-950 text-red-200 border-red-600"
+                    : reviewModal.screening.riskLevel === "medium"
+                      ? "bg-amber-950 text-amber-200 border-amber-600"
+                      : "bg-emerald-950 text-emerald-200 border-emerald-600"
+                }`}
+              >
+                {reviewModal.screening.statusLabel}
+              </span>
+              <span className="text-[11px] text-gray-400">
+                ตรวจเมื่อ{" "}
+                {new Date(reviewModal.screening.checkedAt).toLocaleString(
+                  "th-TH"
+                )}
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-[#0f172a] border border-gray-700 p-3 space-y-1">
+              <p className="text-xs font-bold text-[#FFEBCD]">สรุปภาพรวมจาก AI</p>
+              <p className="text-xs text-gray-200 leading-relaxed">
+                {reviewModal.screening.summary}
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg bg-[#0f172a] border border-gray-700 p-3 space-y-1">
+                <p className="text-xs font-bold text-amber-300">
+                  ลิขสิทธิ์ / การคัดลอก
+                </p>
+                <p className="text-xs text-gray-200 leading-relaxed">
+                  {reviewModal.screening.copyrightSummary}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[#0f172a] border border-gray-700 p-3 space-y-1">
+                <p className="text-xs font-bold text-rose-300">
+                  คำสุ่มเสี่ยง / ผลทางกฎหมาย
+                </p>
+                <p className="text-xs text-gray-200 leading-relaxed">
+                  {reviewModal.screening.legalRiskSummary}
+                </p>
+              </div>
+            </div>
+
+            {reviewModal.screening.flags.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-bold text-gray-200">
+                  จุดสังเกตที่ AI พบ
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {reviewModal.screening.flags.map((flag, idx) => (
+                    <span
+                      key={`${flag}-${idx}`}
+                      className="rounded-md bg-violet-950/60 border border-violet-700/70 px-2.5 py-1 text-xs text-violet-100"
+                    >
+                      {flag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] text-gray-400 leading-relaxed">
+              หมายเหตุ: AI ทำหน้าที่เป็นผู้ช่วยกรองและชี้จุดควรระวังเบื้องต้น
+              การอนุมัติหรือปฏิเสธขั้นสุดท้ายยังต้องให้ผู้ดูแลระบบตัดสินใจ
+            </p>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setReviewModal(null)}
+                className="px-4 py-1.5 rounded-lg bg-[#f97316] hover:bg-orange-600 text-xs font-bold text-white transition cursor-pointer"
+              >
+                ปิดรีวิว
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {actionModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
-          onClick={() => !busyId && setActionModal(null)}
+          onClick={() => {
+            if (!busyId) {
+              setActionModal(null);
+              setReasonNote("");
+            }
+          }}
         >
           <div
             className="w-full max-w-md bg-[#1e293b] border border-gray-600 rounded-xl p-5 text-white shadow-2xl space-y-4"
@@ -1256,10 +1518,10 @@ export default function AdminDashboardPage() {
                     ? "เหตุผลที่ปฏิเสธ *"
                     : actionModal.mode === "respond_ticket" &&
                       actionModal.decision === "approve"
-                    ? "ข้อความจากทีมงาน (ไม่บังคับ)"
-                    : actionModal.mode === "respond_ticket"
-                    ? "ข้อความจากทีมงาน *"
-                    : "ระบุเหตุผลจากแอดมิน *"}
+                      ? "ข้อความจากทีมงาน (ไม่บังคับ)"
+                      : actionModal.mode === "respond_ticket"
+                        ? "ข้อความจากทีมงาน *"
+                        : "ระบุเหตุผลจากแอดมิน *"}
                 </label>
                 <textarea
                   id="admin-reason"
@@ -1277,8 +1539,8 @@ export default function AdminDashboardPage() {
                       ? actionModal.decision === "reject"
                         ? "ระบุเหตุผลที่ไม่สามารถดำเนินการตามคำขอได้..."
                         : actionModal.decision === "approve"
-                        ? "เว้นว่างได้ หากไม่มีข้อความเพิ่มเติม..."
-                        : "พิมพ์ข้อความแจ้งผลหรือคำตอบให้ผู้ใช้..."
+                          ? "เว้นว่างได้ หากไม่มีข้อความเพิ่มเติม..."
+                          : "พิมพ์ข้อความแจ้งผลหรือคำตอบให้ผู้ใช้..."
                       : "เช่น เนื้อหาละเมิดลิขสิทธิ์ / ใช้คำไม่เหมาะสม / ข้อมูลไม่ครบถ้วน..."
                   }
                   className="w-full rounded-lg bg-[#0f172a] border border-gray-600 p-2.5 text-sm text-white outline-none focus:border-[#f97316]"
@@ -1289,15 +1551,18 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   disabled={Boolean(busyId)}
-                  onClick={() => setActionModal(null)}
-                  className="px-3.5 py-1.5 rounded-lg bg-gray-600 hover:bg-gray-500 text-xs font-semibold transition"
+                  onClick={() => {
+                    setActionModal(null);
+                    setReasonNote("");
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-gray-600 hover:bg-gray-500 text-xs font-semibold transition cursor-pointer"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={Boolean(busyId)}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#f97316] hover:bg-orange-600 text-xs font-bold text-white transition disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#f97316] hover:bg-orange-600 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
