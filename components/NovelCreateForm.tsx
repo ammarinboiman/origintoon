@@ -25,6 +25,7 @@ const COVER_BUCKET = "covers";
 const MAX_COVER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const AI_AUTHOR_NAME = "AI (OriginToon)";
+const NOVEL_AI_DAILY_LIMIT = 5;
 
 const NSFW_KEYWORDS = [
   "18+",
@@ -207,8 +208,12 @@ export default function NovelCreateForm({
   );
   const [copiedPreset, setCopiedPreset] = useState(false);
   const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
+  const [quotaLimit, setQuotaLimit] = useState<number>(NOVEL_AI_DAILY_LIMIT);
 
   const effectiveAuthor = aiMode ? AI_AUTHOR_NAME : author;
+  const isQuotaExhausted =
+    aiMode && remainingQuota !== null && remainingQuota <= 0;
 
   const activePreset =
     NOVEL_PROMPT_PRESETS.find((p) => p.id === selectedPresetId) ??
@@ -257,6 +262,15 @@ export default function NovelCreateForm({
         body: JSON.stringify({ premise }),
       });
       const result = await response.json();
+
+      if (typeof result.limit === "number") {
+        setQuotaLimit(result.limit);
+      }
+      if (typeof result.remaining === "number") {
+        setRemainingQuota(result.remaining);
+      } else if (response.status === 429) {
+        setRemainingQuota(0);
+      }
 
       if (!response.ok) {
         throw new Error(
@@ -527,9 +541,16 @@ export default function NovelCreateForm({
 
           {aiMode && (
             <section className="mb-6 space-y-3 rounded-xl border border-violet-300 bg-violet-50 p-4">
-              <div className="flex items-center gap-2 font-bold text-violet-900">
-                <Sparkles className="h-5 w-5" />
-                ให้ AI ช่วยร่างชื่อเรื่องและเรื่องย่อ
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold text-violet-900">
+                  <Sparkles className="h-5 w-5" />
+                  ให้ AI ช่วยร่างชื่อเรื่องและเรื่องย่อ
+                </div>
+                <span className="rounded-full border border-violet-300 bg-white px-2.5 py-0.5 text-xs font-semibold text-violet-800">
+                  {remainingQuota !== null
+                    ? `โควตาวันนี้: เหลือ ${remainingQuota}/${quotaLimit} ครั้ง`
+                    : `จำกัด ${quotaLimit} ครั้ง/วัน`}
+                </span>
               </div>
               <p className="text-sm text-violet-900/80">
                 เลือกโครงร่างตัวอย่าง (Preset) ไปวางหรือคัดลอก แล้วแก้ไขข้อความในวงเล็บ{" "}
@@ -603,11 +624,15 @@ export default function NovelCreateForm({
                 <button
                   type="button"
                   onClick={() => void handleGenerateDraft()}
-                  disabled={generatingDraft || submitting}
+                  disabled={generatingDraft || submitting || isQuotaExhausted}
                   className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
-                  {generatingDraft ? "กำลังร่าง..." : "ให้ AI ช่วยร่าง"}
+                  {isQuotaExhausted
+                    ? "ครบโควตาวันนี้แล้ว"
+                    : generatingDraft
+                      ? "กำลังร่าง..."
+                      : "ให้ AI ช่วยร่าง"}
                 </button>
               </div>
             </section>

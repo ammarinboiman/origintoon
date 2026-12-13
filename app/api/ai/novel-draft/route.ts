@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import {
   checkDailyAiQuota,
-  DAILY_AI_LIMIT,
+  NOVEL_AI_DAILY_LIMIT,
   recordAiGenerationUsage,
 } from "@/lib/aiQuota";
 
@@ -98,16 +98,19 @@ export async function POST(request: Request) {
     );
   }
 
-  const quota = await checkDailyAiQuota(authData.user.id);
+  const quota = await checkDailyAiQuota(authData.user.id, {
+    feature: "novel_draft",
+    limit: NOVEL_AI_DAILY_LIMIT,
+  });
   if (quota.errorMessage) {
     return NextResponse.json({ message: quota.errorMessage }, { status: 503 });
   }
   if (!quota.allowed) {
     return NextResponse.json(
       {
-        message: `คุณใช้โควตาสร้างด้วย AI ครบ ${DAILY_AI_LIMIT} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`,
+        message: `คุณใช้โควตาสร้างนิยายด้วย AI ครบ ${NOVEL_AI_DAILY_LIMIT} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`,
         used: quota.used,
-        limit: DAILY_AI_LIMIT,
+        limit: NOVEL_AI_DAILY_LIMIT,
         remaining: 0,
       },
       { status: 429 }
@@ -267,7 +270,7 @@ export async function POST(request: Request) {
       modelUsed: model,
       keyUsed: usedKeyLabel,
       remaining: Math.max(0, quota.remaining - 1),
-      limit: DAILY_AI_LIMIT,
+      limit: NOVEL_AI_DAILY_LIMIT,
     });
   } catch (error) {
     if (error instanceof Error && error.name === "TimeoutError") {
