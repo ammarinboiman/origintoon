@@ -35,3 +35,11 @@ body {
   background-color: var(--background);
   color: var(--foreground);
 }
+
+/* ช่วยให้ข้อความยาวๆ เช่น URL หรือโค้ด ตัดบรรทัดได้ไม่ดันการ์ดทะลุ */
+@layer utilities {
+  .wrap-anywhere {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
