@@ -32,6 +32,22 @@ function resolveFallbackApiKey(): string {
   return "";
 }
 
+function cleanNovelTitle(rawTitle: string): string {
+  return rawTitle
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
+    .replace(/^(ชื่อเรื่อง|เรื่อง)\s*[:：\-–—]?\s*/i, "")
+    .trim();
+}
+
+function formatSynopsis(rawSynopsis: string): string {
+  return rawSynopsis
+    .replace(/\r\n/g, "\n")
+    .split(/\n+/)
+    .map((p) => p.replace(/^[\s\u00A0\u3000]+/, "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export async function POST(request: Request) {
   const primaryApiKey = process.env.GEMINI_API_KEY?.trim() || "";
   const fallbackApiKey = resolveFallbackApiKey();
@@ -73,7 +89,7 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: unknown;
+  let body: { premise?: unknown; genreLabel?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -83,13 +99,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const premise =
-    typeof body === "object" &&
-    body !== null &&
-    "premise" in body &&
-    typeof body.premise === "string"
-      ? body.premise.trim()
-      : "";
+  const premise = typeof body.premise === "string" ? body.premise.trim() : "";
+  const genreLabel =
+    typeof body.genreLabel === "string" ? body.genreLabel.trim() : "";
 
   if (premise.length < 10 || premise.length > 2000) {
     return NextResponse.json(
@@ -117,6 +129,25 @@ export async function POST(request: Request) {
     );
   }
 
+  const systemPrompt = [
+    "คุณเป็นผู้ช่วยบรรณาธิการนิยายภาษาไทยมืออาชีพที่เชี่ยวชาญการปั้น 'ชื่อเรื่อง' และ 'เรื่องย่อ' ให้โดดเด่น อ่านลื่น และวางโครงเรื่องพร้อมต่อยอดเขียนตอนแรกได้ทันที",
+    "กติกาสำคัญ (ต้องทำตามทุกข้อ):",
+    "1. อ้างอิงเฉพาะแนวคิดและรายละเอียดที่ผู้ใช้ให้มาเป็นหลัก ห้ามแต่งเติมข้อมูลนอกกรอบจนผิดเพี้ยนจากแนวคิด และห้ามอ้างว่าเป็นผลงานที่มีอยู่แล้ว",
+    "2. ชื่อเรื่อง (title): ตั้งให้กระชับ จำง่าย น่าสนใจ และสะท้อนแกนเรื่องหรือจุดเด่นหลัก ไม่ยาวเยิ่นเย้อ และไม่ต้องใส่คำนำหน้าอย่าง 'ชื่อเรื่อง:'",
+    "3. เรื่องย่อ (synopsis): เขียนให้อ่านลื่นน่าติดตาม ความยาว 1-2 ย่อหน้า (คั่นย่อหน้าด้วย \\n\\n) โดยเปิดปูตัวละคร/โลกหรือสถานการณ์เริ่มต้น แล้ววางปมขัดแย้งหรือจุดพลิกผันที่น่าสนใจ ทิ้งท้ายด้วยทิศทางหรือคำถามชวนติดตามโดยไม่สปอยล์ตอนจบ",
+    "4. รักษาโทนและอารมณ์ของเรื่องให้สอดคล้องกับแนวคิดและหมวดแนวเรื่องที่เลือก หลีกเลี่ยงสำนวนซ้ำซากหรือคำฟุ่มเฟือย หากยังมีช่องว่าง `[...]` ที่ผู้ใช้ไม่ได้กรอก ให้ตีความให้เข้ากับบริบทโดยไม่แต่งเกินจริง",
+    "5. ประเมิน isNsfw (boolean) ว่าเนื้อหาเข้าข่ายเนื้อหาผู้ใหญ่ 18+ หรือไม่ เช่น เนื้อหาทางเพศ/วาบหวิวชัดเจน ความรุนแรงหรือเลือดสาดรุนแรง หรือธีมเฉพาะผู้ใหญ่ หากใช่ให้เป็น true หากไม่ใช่ให้เป็น false",
+    'ตอบเป็น JSON object ที่มี "title", "synopsis" และ "isNsfw" เท่านั้น',
+  ].join("\n");
+
+  const userPrompt = [
+    genreLabel ? `หมวดแนวเรื่องที่เลือก: ${genreLabel}` : "",
+    `=== แนวคิดนิยายจากผู้ใช้ ===\n${premise}`,
+    `=== คำสั่ง ===\nกรุณาสร้างชื่อเรื่องภาษาไทยที่น่าสนใจและเรื่องย่อ 1-2 ย่อหน้าที่ชัดเจน น่าดึงดูด และพร้อมนำไปต่อยอดเขียนตอนเปิดเรื่องได้ทันที`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
   async function callModel(apiKeyToUse: string) {
@@ -131,13 +162,9 @@ export async function POST(request: Request) {
         signal: AbortSignal.timeout(25000),
         body: JSON.stringify({
           systemInstruction: {
-            parts: [
-              {
-                text: "คุณเป็นผู้ช่วยบรรณาธิการนิยายภาษาไทย สร้างชื่อเรื่องภาษาไทยที่น่าสนใจและเรื่องย่อกระชับ 1-2 ย่อหน้า อ้างอิงแนวคิดของผู้ใช้เท่านั้น ห้ามอ้างว่าเป็นผลงานที่มีอยู่แล้ว พร้อมประเมิน isNsfw (boolean) ว่าเข้าข่ายเนื้อหาผู้ใหญ่ 18+ หรือไม่ เช่น เนื้อหาทางเพศ/วาบหวิวชัดเจน ความรุนแรงหรือเลือดสาดรุนแรง หรือธีมเฉพาะผู้ใหญ่ หากใช่ให้เป็น true หากไม่ใช่ให้เป็น false ตอบเป็น JSON object ที่มี title, synopsis และ isNsfw เท่านั้น",
-              },
-            ],
+            parts: [{ text: systemPrompt }],
           },
-          contents: [{ role: "user", parts: [{ text: premise }] }],
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -249,9 +276,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const title = typeof draft.title === "string" ? draft.title.trim() : "";
+    const title =
+      typeof draft.title === "string" ? cleanNovelTitle(draft.title) : "";
     const synopsis =
-      typeof draft.synopsis === "string" ? draft.synopsis.trim() : "";
+      typeof draft.synopsis === "string" ? formatSynopsis(draft.synopsis) : "";
     const isNsfw = draft.isNsfw === true;
 
     if (!title || !synopsis) {
@@ -263,13 +291,17 @@ export async function POST(request: Request) {
 
     await recordAiGenerationUsage(authData.user.id, "novel_draft");
 
+    const nextUsed = quota.used + 1;
+    const nextRemaining = Math.max(0, NOVEL_AI_DAILY_LIMIT - nextUsed);
+
     return NextResponse.json({
       title: title.slice(0, 120),
       synopsis: synopsis.slice(0, 4000),
       isNsfw,
       modelUsed: model,
       keyUsed: usedKeyLabel,
-      remaining: Math.max(0, quota.remaining - 1),
+      used: nextUsed,
+      remaining: nextRemaining,
       limit: NOVEL_AI_DAILY_LIMIT,
     });
   } catch (error) {

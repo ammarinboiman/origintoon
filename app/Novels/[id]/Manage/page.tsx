@@ -29,7 +29,9 @@ function ManageChaptersPageContent() {
   const [canManageChapters, setCanManageChapters] = useState(false);
   const [saving, setSaving] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
+  const [usedQuota, setUsedQuota] = useState<number | null>(null);
   const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
+  const [quotaLimit, setQuotaLimit] = useState<number>(DAILY_CHAPTER_AI_LIMIT);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -44,6 +46,22 @@ function ManageChaptersPageContent() {
     []
   );
 
+  const refreshChapterQuota = useCallback(async (accessToken: string) => {
+    const response = await fetch("/api/ai/quota?feature=chapter_draft", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+
+    const data: { used?: number; limit?: number; remaining?: number } =
+      await response.json();
+    if (typeof data.limit === "number") setQuotaLimit(data.limit);
+    if (typeof data.used === "number") setUsedQuota(Math.max(0, data.used));
+    if (typeof data.remaining === "number") {
+      setRemainingQuota(Math.max(0, data.remaining));
+    }
+  }, []);
+
   const selectedChapter = React.useMemo(
     () => chapters.find((chapter) => chapter.id === selectedChapterId) ?? null,
     [chapters, selectedChapterId]
@@ -51,15 +69,18 @@ function ManageChaptersPageContent() {
 
   const loadChapters = useCallback(async (): Promise<{
     userId: string;
+    accessToken: string | null;
     title: string;
     chapters: Chapter[];
   } | null> => {
     const {
-      data: { user },
-      error: userError,
-    } = await supabase.auth.getUser();
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
 
-    if (userError) throw userError;
+    if (sessionError) throw sessionError;
+    const user = session?.user ?? null;
+
     if (!user) {
       router.replace(
         `/Login?next=${encodeURIComponent(`/Novels/${novelId}/Manage`)}`
@@ -113,6 +134,7 @@ function ManageChaptersPageContent() {
 
     return {
       userId: user.id,
+      accessToken: session?.access_token ?? null,
       title: novel.title,
       chapters: (data ?? []) as Chapter[],
     };
@@ -135,6 +157,10 @@ function ManageChaptersPageContent() {
           setOperation("add");
           setSelectedChapterId("");
           setChapterNumber(getNextChapterNumber(result.chapters));
+
+          if (result.accessToken) {
+            await refreshChapterQuota(result.accessToken);
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -153,7 +179,7 @@ function ManageChaptersPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [getNextChapterNumber, loadChapters]);
+  }, [getNextChapterNumber, loadChapters, refreshChapterQuota]);
 
   const handleOperationChange = (nextOperation: ChapterRequestOperation) => {
     setOperation(nextOperation);
@@ -214,7 +240,7 @@ function ManageChaptersPageContent() {
     if (generatingAi || saving || !novelId) return;
     if (remainingQuota !== null && remainingQuota <= 0) {
       setErrorMessage(
-        `คุณใช้โควตาสร้างด้วย AI ครบ ${DAILY_CHAPTER_AI_LIMIT} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`
+        `คุณใช้โควตาสร้างด้วย AI ครบ ${quotaLimit} ครั้งต่อวันแล้ว กรุณาลองใหม่วันพรุ่งนี้`
       );
       return;
     }
@@ -254,10 +280,23 @@ function ManageChaptersPageContent() {
 
       const data = await response.json();
 
+      const resolvedLimit =
+        typeof data.limit === "number" ? data.limit : quotaLimit;
+      if (typeof data.limit === "number") {
+        setQuotaLimit(data.limit);
+      }
+      if (typeof data.used === "number") {
+        setUsedQuota(Math.max(0, data.used));
+      }
       if (typeof data.remaining === "number") {
-        setRemainingQuota(Math.max(0, data.remaining));
+        const safeRemaining = Math.max(0, data.remaining);
+        setRemainingQuota(safeRemaining);
+        if (typeof data.used !== "number") {
+          setUsedQuota(Math.max(0, resolvedLimit - safeRemaining));
+        }
       } else if (response.status === 429) {
         setRemainingQuota(0);
+        setUsedQuota(resolvedLimit);
       }
 
       if (!response.ok) {
@@ -472,10 +511,9 @@ function ManageChaptersPageContent() {
                 </span>
               </button>
               <span className="text-[11px] font-medium text-gray-700">
-                โควตาวันนี้:{" "}
-                {remainingQuota !== null
-                  ? `${remainingQuota}/${DAILY_CHAPTER_AI_LIMIT} ครั้ง`
-                  : `สูงสุด ${DAILY_CHAPTER_AI_LIMIT} ครั้ง/วัน`}
+                {usedQuota !== null && remainingQuota !== null
+                  ? `ใช้ไปแล้ว ${usedQuota}/${quotaLimit} ครั้ง · เหลือ ${remainingQuota} ครั้ง`
+                  : `กำลังโหลดโควตา... (${quotaLimit} ครั้ง/วัน)`}
               </span>
             </div>
           </div>
