@@ -758,7 +758,7 @@ function ProfilePageContent({
     selectedTicketDetailsText.split("\n");
 
   return (
-    <div className="min-h-screen bg-[#222830] text-white flex flex-col font-sans">
+    <div className="min-h-screen overflow-x-hidden bg-[#222830] text-white flex flex-col font-sans">
       <header className="w-full border-b border-gray-600/70 bg-[#1e2227]/95 sticky top-0 z-50">
         <div className="h-10 px-3 sm:px-6 grid grid-cols-3 items-center">
           <Link
@@ -787,7 +787,7 @@ function ProfilePageContent({
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5">
+      <main className="flex-1 w-full min-w-0 max-w-7xl mx-auto px-4 sm:px-6 py-5">
         {novelCreated && isOwnProfile && (
           <div
             role="status"
@@ -814,11 +814,11 @@ function ProfilePageContent({
         )}
 
         {isOwnProfile && (
-          <section className="mb-8">
+          <section className="mb-8 min-w-0">
             <h1 className="text-2xl font-bold mb-4">ข้อมูลสมาชิก</h1>
 
-            <div className="bg-[#303a46] rounded-2xl p-4 sm:p-6">
-              <div className="flex items-center gap-4">
+            <div className="bg-[#303a46] rounded-2xl p-4 sm:p-6 min-w-0">
+              <div className="flex items-center gap-4 min-w-0">
                 <div className="relative w-[72px] h-[72px] sm:w-[85px] sm:h-[85px] rounded-full bg-[#596675] flex items-center justify-center shrink-0 overflow-hidden">
                   {isSafeUrl(member.avatarUrl) && !avatarLoadFailed ? (
                     <Image
@@ -841,7 +841,7 @@ function ProfilePageContent({
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <h2 className="text-xl sm:text-2xl font-bold">
+                  <h2 className="text-xl sm:text-2xl font-bold wrap-anywhere">
                     {member.username}
                   </h2>
 
@@ -857,7 +857,7 @@ function ProfilePageContent({
                 <Link
                   href="/Profile/Edit"
                   aria-label="แก้ไขข้อมูลสมาชิก"
-                  className="text-white hover:text-[#f97316] transition-colors p-2"
+                  className="text-white hover:text-[#f97316] transition-colors p-2 shrink-0"
                 >
                   <Pencil size={19} />
                 </Link>
@@ -867,7 +867,7 @@ function ProfilePageContent({
                 <h3 className="text-lg font-bold mb-4">ข้อมูลบัญชี</h3>
 
                 <div className="space-y-3 text-sm sm:text-base text-gray-200">
-                  <p>ชื่อที่แสดงผล: {member.username}</p>
+                  <p className="wrap-anywhere">ชื่อที่แสดงผล: {member.username}</p>
                   {member.email && (
                     <p className="break-all">Email: {member.email}</p>
                   )}
@@ -878,13 +878,13 @@ function ProfilePageContent({
           </section>
         )}
 
-        <section className="mb-8">
+        <section className="mb-8 min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold mb-4">
             โปรไฟล์นักเขียน
           </h2>
 
-          <div className="bg-[#303a46] rounded-xl p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row gap-5">
+          <div className="bg-[#303a46] rounded-xl p-4 sm:p-5 min-w-0">
+            <div className="flex flex-col sm:flex-row gap-5 min-w-0">
               <div className="relative w-full sm:w-[190px] aspect-[0.86] bg-[#596675] rounded-lg shrink-0 overflow-hidden flex items-center justify-center">
                 {isSafeUrl(member.avatarUrl) && !avatarLoadFailed ? (
                   <Image
@@ -907,8 +907,10 @@ function ProfilePageContent({
               </div>
 
               <div className="flex-1 min-w-0">
-                <h3 className="text-lg font-bold mb-3">{member.username}</h3>
-                <p className="text-sm text-gray-200 leading-relaxed whitespace-pre-line">
+                <h3 className="text-lg font-bold mb-3 wrap-anywhere">
+                  {member.username}
+                </h3>
+                <p className="text-sm text-gray-200 leading-relaxed whitespace-pre-line break-all">
                   {member.description}
                 </p>
               </div>
