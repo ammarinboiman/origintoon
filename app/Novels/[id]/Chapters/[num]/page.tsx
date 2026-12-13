@@ -1040,6 +1040,7 @@ function ReadChapterPageContent() {
                             {profile?.avatar_url ? (
                               <Image
                                 src={profile.avatar_url}
+ unoptimized
                                 alt={displayName}
                                 fill
                                 sizes="32px"
@@ -1162,6 +1163,7 @@ function ReadChapterPageContent() {
                                       {replyProfile?.avatar_url ? (
                                         <Image
                                           src={replyProfile.avatar_url}
+ unoptimized
                                           alt={replyDisplayName}
                                           fill
                                           sizes="28px"

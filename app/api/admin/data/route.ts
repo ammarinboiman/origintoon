@@ -639,10 +639,9 @@ export async function GET(request: NextRequest) {
   }
 
   const chaptersWithoutContent = normalizedChapters.map((chapter) => {
-    const { content: _content, ...rest } = chapter as typeof chapter & {
-      content?: string | null;
-    };
-    return rest;
+    const chapterWithoutContent = { ...chapter };
+    Reflect.deleteProperty(chapterWithoutContent, "content");
+    return chapterWithoutContent;
   });
 
   return NextResponse.json(

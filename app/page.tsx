@@ -147,7 +147,7 @@ export default function HomePage() {
 
         {/* Category Filter Bar */}
         <section className="mx-auto mb-6">
-          <div className="flex items-center justify-between border border-gray-600/80 rounded-lg px-4 py-2 bg-[#1e2227]">
+          <div data-theme-lock className="flex items-center justify-between border border-gray-600/80 rounded-lg px-4 py-2 bg-[#1e2227]">
             <div className="flex items-center gap-3">
               <h1 className="text-xl font-extrabold text-[#f97316] tracking-wide">NOVEL</h1>
               <span className="text-xs text-gray-400">

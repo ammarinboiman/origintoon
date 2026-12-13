@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import Footer from "@/components/Footer";
+import ThemeToggle from "@/components/ThemeToggle";
 import {
   AtSign,
   CheckCircle2,
@@ -777,13 +778,16 @@ function ProfilePageContent({
             <Library size={21} strokeWidth={2.5} />
           </Link>
 
-          <Link
-            href="/messages"
-            aria-label="ข้อความ"
-            className="flex justify-end text-white hover:text-[#f97316] transition-colors"
-          >
-            <Mail size={21} strokeWidth={2.5} />
-          </Link>
+          <div className="flex items-center justify-end gap-2">
+            <ThemeToggle variant="onDark" />
+            <Link
+              href="/messages"
+              aria-label="ข้อความ"
+              className="flex text-white hover:text-[#f97316] transition-colors"
+            >
+              <Mail size={21} strokeWidth={2.5} />
+            </Link>
+          </div>
         </div>
       </header>
 

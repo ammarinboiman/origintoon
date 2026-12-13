@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import AdminReturnLink from "@/components/AdminReturnLink";
+import ThemeToggle from "@/components/ThemeToggle";
 
 export default function NavbarNoSearch() {
   return (
@@ -30,7 +31,10 @@ export default function NavbarNoSearch() {
             />
           </svg>
         </Link>
-        <AdminReturnLink />
+        <div className="flex items-center gap-2">
+          <ThemeToggle variant="onDark" />
+          <AdminReturnLink />
+        </div>
       </div>
     </header>
   );

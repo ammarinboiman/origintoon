@@ -13,6 +13,7 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
+import ThemeToggle from "@/components/ThemeToggle";
 import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
 
@@ -145,34 +146,37 @@ const NOVEL_PROMPT_PRESETS = [
 
 function CreateNovelNavbar() {
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-gray-600/70 bg-[#1e2227]/95">
+    <header className="sticky top-0 z-50 w-full border-b border-line bg-page/95">
       <nav
         aria-label="เมนูหลัก"
-        className="grid h-10 grid-cols-3 items-center px-3 sm:px-6"
+        className="grid h-12 grid-cols-3 items-center px-3 sm:px-6"
       >
         <Link
           href="/Profile"
           aria-label="ข้อมูลสมาชิก"
-          className="flex justify-start text-white transition-colors hover:text-[#f97316]"
+          className="flex justify-start text-fg transition-colors hover:text-accent"
         >
-          <UserRound size={21} fill="white" strokeWidth={2} />
+          <UserRound size={21} fill="currentColor" strokeWidth={2} />
         </Link>
 
         <Link
           href="/"
           aria-label="คลังนิยาย"
-          className="flex justify-center text-white transition-colors hover:text-[#f97316]"
+          className="flex justify-center text-fg transition-colors hover:text-accent"
         >
           <Library size={21} strokeWidth={2.5} />
         </Link>
 
-        <Link
-          href="/messages"
-          aria-label="ข้อความ"
-          className="flex justify-end text-white transition-colors hover:text-[#f97316]"
-        >
-          <Mail size={21} strokeWidth={2.5} />
-        </Link>
+        <div className="flex items-center justify-end gap-3">
+          <ThemeToggle />
+          <Link
+            href="/messages"
+            aria-label="ข้อความ"
+            className="flex text-fg transition-colors hover:text-accent"
+          >
+            <Mail size={21} strokeWidth={2.5} />
+          </Link>
+        </div>
       </nav>
     </header>
   );
@@ -551,7 +555,7 @@ export default function NovelCreateForm({
     return (
       <>
         <CreateNovelNavbar />
-        <main className="flex min-h-[calc(100vh-2.5rem)] items-center justify-center bg-[#1c2128] text-gray-200">
+        <main className="flex min-h-[calc(100vh-2.5rem)] items-center justify-center bg-page text-fg-soft">
           กำลังโหลดข้อมูล...
         </main>
       </>
@@ -561,36 +565,36 @@ export default function NovelCreateForm({
   return (
     <>
       <CreateNovelNavbar />
-      <main className="min-h-[calc(100vh-2.5rem)] bg-[#1c2128] px-4 py-10">
-        <div className="mx-auto max-w-2xl rounded-2xl bg-[#d3d5d8] p-6 text-gray-900 shadow-xl sm:p-10">
+      <main className="min-h-[calc(100vh-2.5rem)] bg-page px-4 py-10">
+        <div className="mx-auto max-w-2xl rounded-2xl border border-line bg-surface p-6 text-fg shadow-xl shadow-black/20 sm:p-10">
           <div className="mb-6 flex items-center justify-between">
-            <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">
+            <h1 className="text-xl font-bold text-fg sm:text-2xl">
               {aiMode ? "สร้างนิยายด้วย AI" : "สร้างเรื่องนิยายใหม่"}
             </h1>
-            <span className="rounded-md border border-blue-500 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+            <span className="rounded-md border border-brand/40 bg-brand/10 px-3 py-1 text-xs font-semibold text-accent">
               เรื่องใหม่
             </span>
           </div>
 
           {aiMode && (
-            <section className="mb-6 space-y-3 rounded-xl border border-violet-300 bg-violet-50 p-4">
+            <section className="mb-6 space-y-3 rounded-xl border border-brand/30 bg-panel p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-violet-900">
+                <div className="flex items-center gap-2 font-bold text-accent">
                   <Sparkles className="h-5 w-5" />
                   ให้ AI ช่วยร่างชื่อเรื่องและเรื่องย่อ
                 </div>
-                <span className="rounded-full border border-violet-300 bg-white px-2.5 py-0.5 text-xs font-semibold text-violet-800">
+                <span className="rounded-full border border-line-strong bg-field px-2.5 py-0.5 text-xs font-semibold text-fg-soft">
                   {usedQuota !== null && remainingQuota !== null
                     ? `ใช้ไปแล้ว ${usedQuota}/${quotaLimit} ครั้ง · เหลือ ${remainingQuota} ครั้ง`
                     : `กำลังโหลดโควตา... (${quotaLimit} ครั้ง/วัน)`}
                 </span>
               </div>
-              <p className="text-sm text-violet-900/80">
+              <p className="text-sm text-fg-soft">
                 เลือกโครงร่างตัวอย่าง (Preset) ไปวางหรือคัดลอก แล้วแก้ไขข้อความในวงเล็บ{" "}
                 <span className="font-semibold">[...]</span> ตามต้องการ
               </p>
 
-              <div className="space-y-2 rounded-lg border border-violet-200 bg-white/90 p-3">
+              <div className="space-y-2 rounded-lg border border-line bg-field p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
                     {NOVEL_PROMPT_PRESETS.map((preset) => (
@@ -600,8 +604,8 @@ export default function NovelCreateForm({
                         onClick={() => setSelectedPresetId(preset.id)}
                         className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
                           selectedPresetId === preset.id
-                            ? "bg-violet-700 text-white"
-                            : "bg-violet-100 text-violet-800 hover:bg-violet-200"
+                            ? "bg-brand text-brand-ink"
+                            : "border border-line-strong text-fg-soft hover:border-brand hover:text-accent"
                         }`}
                       >
                         {preset.label}
@@ -613,11 +617,11 @@ export default function NovelCreateForm({
                     <button
                       type="button"
                       onClick={() => void handleCopyPreset()}
-                      className="inline-flex items-center gap-1 rounded-md border border-violet-300 bg-white px-2.5 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-transparent px-2.5 py-1 text-xs font-semibold text-fg-soft hover:bg-fg/10"
                     >
                       {copiedPreset ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <Check className="h-3.5 w-3.5 text-ok" />
                           คัดลอกแล้ว
                         </>
                       ) : (
@@ -630,14 +634,14 @@ export default function NovelCreateForm({
                     <button
                       type="button"
                       onClick={handleApplyPresetToPrompt}
-                      className="rounded-md bg-violet-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-violet-700"
+                      className="rounded-md bg-brand px-2.5 py-1 text-xs font-semibold text-brand-ink hover:bg-brand-hover"
                     >
                       วางลงช่อง
                     </button>
                   </div>
                 </div>
 
-                <pre className="whitespace-pre-wrap rounded bg-violet-50/70 p-2 font-sans text-xs leading-relaxed text-gray-700">
+                <pre className="whitespace-pre-wrap rounded bg-surface p-2 font-sans text-xs leading-relaxed text-fg-soft">
                   {activePreset.template}
                 </pre>
               </div>
@@ -648,17 +652,17 @@ export default function NovelCreateForm({
                 maxLength={2000}
                 rows={6}
                 placeholder="วางโครงร่างจากด้านบน หรือพิมพ์แนวคิด ตัวละคร และฉากที่อยากเขียน..."
-                className="w-full rounded-lg border border-violet-200 bg-white p-3 text-sm text-gray-900 outline-none focus:border-violet-500"
+                className="w-full rounded-lg border border-line-strong bg-field p-3 text-sm text-fg outline-none placeholder:text-muted focus:border-brand"
               />
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-violet-800">
+                <span className="text-xs text-muted">
                   {aiPrompt.length}/2000
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleGenerateDraft()}
                   disabled={generatingDraft || submitting || isQuotaExhausted}
-                  className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-brand-ink transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
                   {isQuotaExhausted
@@ -675,12 +679,12 @@ export default function NovelCreateForm({
             <div className="flex flex-col items-center">
               <label
                 htmlFor="novel-cover"
-                className="mb-2 text-sm font-bold text-blue-700"
+                className="mb-2 text-sm font-bold text-fg"
               >
-                ภาพปกนิยาย <span className="text-red-600">*</span>
+                ภาพปกนิยาย <span className="text-danger">*</span>
               </label>
 
-              <div className="relative flex h-64 w-48 items-center justify-center overflow-hidden rounded-lg border border-gray-300 bg-white shadow-inner">
+              <div className="relative flex h-64 w-48 items-center justify-center overflow-hidden rounded-lg border border-line-strong bg-cover">
                 {activeImageSrc ? (
                   <Image
                     src={activeImageSrc}
@@ -696,7 +700,7 @@ export default function NovelCreateForm({
                     }}
                   />
                 ) : (
-                  <span className="px-4 text-center text-xs text-gray-400">
+                  <span className="px-4 text-center text-xs text-muted">
                     ยังไม่มีภาพหน้าปก
                     <br />
                     (JPG, PNG, WEBP)
@@ -707,10 +711,10 @@ export default function NovelCreateForm({
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 <label
                   htmlFor="novel-cover"
-                  className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold text-white shadow transition ${
+                  className={`cursor-pointer rounded-md border border-line-strong px-3 py-1.5 text-xs font-semibold text-fg transition ${
                     uploadingCover
-                      ? "bg-gray-400"
-                      : "bg-gray-600 hover:bg-gray-700"
+                      ? "bg-line-strong opacity-60"
+                      : "bg-transparent hover:bg-fg/10"
                   }`}
                 >
                   {uploadingCover ? "กำลังอัปโหลด..." : "เลือกภาพปก"}
@@ -721,7 +725,7 @@ export default function NovelCreateForm({
                   disabled={
                     uploadingCover || (!previewUrl && !coverUrl.trim())
                   }
-                  className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-danger/60 bg-transparent px-3 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   ลบภาพปก
                 </button>
@@ -734,10 +738,10 @@ export default function NovelCreateForm({
                 disabled={uploadingCover}
                 className="sr-only"
               />
-              <p className="mt-2 text-xs text-gray-600">
+              <p className="mt-2 text-xs text-muted">
                 JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB
               </p>
-              <p className="mt-1 text-center text-xs text-gray-600">
+              <p className="mt-1 text-center text-xs text-muted">
                 แนะนำภาพแนวตั้งอัตราส่วน 3:4 เช่น 600 × 800 พิกเซล
                 ภาพอัตราส่วนอื่นอาจถูกครอปให้พอดีกับกรอบปก
               </p>
@@ -745,7 +749,7 @@ export default function NovelCreateForm({
 
             <div>
               <label className="mb-1 block text-sm font-bold">
-                ชื่อเรื่องหลัก <span className="text-red-600">*</span>
+                ชื่อเรื่องหลัก <span className="text-danger">*</span>
               </label>
               <input
                 type="text"
@@ -753,7 +757,7 @@ export default function NovelCreateForm({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="กรอกชื่อเรื่องหลัก"
-                className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-line-strong bg-field px-3.5 py-2.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none [color-scheme:dark]"
               />
             </div>
 
@@ -776,12 +780,12 @@ export default function NovelCreateForm({
                   placeholder="ชื่อผู้แต่งต้นฉบับ"
                   className={`w-full rounded-lg border px-3.5 py-2.5 text-sm focus:outline-none ${
                     aiMode
-                      ? "cursor-not-allowed border-gray-300 bg-gray-100 text-gray-600 select-none"
-                      : "border-gray-300 bg-white text-gray-900 focus:border-blue-500"
+                      ? "cursor-not-allowed border-line bg-panel text-muted select-none"
+                      : "border-line-strong bg-field text-fg placeholder:text-muted focus:border-brand"
                   }`}
                 />
                 {aiMode && (
-                  <p className="mt-1 text-[11px] text-gray-600">
+                  <p className="mt-1 text-[11px] text-muted">
                     ล็อกอัตโนมัติสำหรับผลงานที่สร้างด้วย AI
                   </p>
                 )}
@@ -790,14 +794,14 @@ export default function NovelCreateForm({
               <div>
                 <label className="mb-1 block text-sm font-bold">นามปากกา</label>
                 {providers.length === 1 ? (
-                  <p className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900">
+                  <p className="w-full rounded-lg border border-line-strong bg-field px-3.5 py-2.5 text-sm text-fg">
                     {providers[0].name}
                   </p>
                 ) : (
                   <select
                     value={providerId}
                     onChange={(e) => setProviderId(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-line-strong bg-field px-3.5 py-2.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none [color-scheme:dark]"
                   >
                     {providers.length === 0 ? (
                       <option value="">ไม่พบนามปากกาของบัญชีนี้</option>
@@ -820,7 +824,7 @@ export default function NovelCreateForm({
                 onChange={(e) =>
                   setStatus(e.target.value as "ongoing" | "completed")
                 }
-                className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-line-strong bg-field px-3.5 py-2.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none [color-scheme:dark]"
               >
                 <option value="ongoing">กำลังดำเนินการ (ongoing)</option>
                 <option value="completed">จบแล้ว (completed)</option>
@@ -834,13 +838,13 @@ export default function NovelCreateForm({
                 value={synopsis}
                 onChange={(e) => setSynopsis(e.target.value)}
                 placeholder="เขียนเรื่องย่อหรือคำโปรยของนิยาย..."
-                className="w-full rounded-lg border border-gray-300 bg-white p-3.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-line-strong bg-field p-3.5 text-sm text-fg placeholder:text-muted focus:border-brand focus:outline-none"
               />
             </div>
 
             {/* เนื้อหาสำหรับผู้ใหญ่ (18+) */}
             <div className="space-y-1">
-              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-800">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-fg-soft">
                 <input
                   type="checkbox"
                   checked={isNsfw}
@@ -848,12 +852,12 @@ export default function NovelCreateForm({
                     setIsNsfw(e.target.checked);
                     setAutoFlaggedNsfw(false);
                   }}
-                  className="h-4 w-4 rounded border-gray-400 text-blue-600 focus:ring-blue-500"
+                  className="h-4 w-4 rounded border-line-strong accent-orange-500 focus:ring-brand"
                 />
                 เนื้อหาสำหรับผู้ใหญ่ (18+ / NSFW)
               </label>
               {autoFlaggedNsfw && isNsfw && (
-                <p className="pl-6 text-xs text-amber-800">
+                <p className="pl-6 text-xs text-warn">
                   ระบบติ๊กให้อัตโนมัติเนื่องจากตรวจพบแนวโน้มเนื้อหา 18+ / NSFW
                   (สามารถปรับเปลี่ยนได้ตามความเหมาะสม)
                 </p>
@@ -861,7 +865,7 @@ export default function NovelCreateForm({
             </div>
 
             {errorMsg && (
-              <p className="rounded-lg bg-red-100 px-3 py-2 text-xs font-medium text-red-700">
+              <p className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
                 {errorMsg}
               </p>
             )}
@@ -870,7 +874,7 @@ export default function NovelCreateForm({
               <button
                 type="submit"
                 disabled={submitting || uploadingCover || providers.length === 0}
-                className="w-full rounded-lg bg-[#0070e0] px-6 py-3 text-base font-bold text-white shadow transition hover:bg-[#005bb5] disabled:bg-gray-400 sm:w-64"
+                className="w-full rounded-lg bg-brand px-6 py-3 text-base font-bold text-brand-ink shadow transition hover:bg-brand-hover disabled:bg-line-strong disabled:text-muted sm:w-64"
               >
                 {submitting ? "กำลังบันทึก..." : "ยืนยันส่งคำขออนุมัติ"}
               </button>

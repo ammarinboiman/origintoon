@@ -568,7 +568,7 @@ export default function AdminDashboardPage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#181c22] text-white font-sans">
+    <div data-theme-lock className="min-h-screen bg-[#181c22] text-white font-sans">
       <AdminNavbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">

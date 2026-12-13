@@ -37,8 +37,20 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="th"
+      data-theme="dark"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        {/* ตั้งธีมก่อนหน้าเว็บแสดงผล เพื่อไม่ให้จอกะพริบ
+            - เปิดเว็บใหม่ทุกครั้ง (แท็บใหม่/เปิดเบราว์เซอร์ใหม่) = ธีมมืดเสมอ
+            - ถ้ากดสลับธีม จะจำไว้ตลอดการใช้งานในแท็บนั้น ทุกหน้าใช้ธีมเดียวกัน */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{localStorage.removeItem("theme")}catch(e){}var t="dark";try{var s=sessionStorage.getItem("theme");if(s==="light")t="light"}catch(e){}document.documentElement.dataset.theme=t`,
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );

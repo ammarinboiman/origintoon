@@ -3,6 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import ThemeToggle from "@/components/ThemeToggle";
 import { supabase } from "@/lib/supabase";
 import type { TicketRequest } from "@/lib/ticketRequests";
 import type { Chapter } from "@/types/novel";
@@ -423,7 +424,7 @@ function ManageChaptersPageContent() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#1c2128] text-gray-200 flex items-center justify-center">
+      <main className="min-h-screen bg-page text-fg-soft flex items-center justify-center">
         กำลังโหลดข้อมูลตอน...
       </main>
     );
@@ -431,14 +432,14 @@ function ManageChaptersPageContent() {
 
   if (!canManageChapters) {
     return (
-      <main className="min-h-screen bg-[#1c2128] px-4 py-8 text-gray-100 sm:py-10">
-        <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-red-800/60 bg-[#252b33] p-6">
-          <p role="alert" className="text-sm text-red-200">
+      <main className="min-h-screen bg-page px-4 py-8 text-fg sm:py-10">
+        <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-danger/50 bg-surface p-6">
+          <p role="alert" className="text-sm text-danger">
             {errorMessage || "ไม่มีสิทธิ์จัดการตอนของนิยายเรื่องนี้"}
           </p>
           <Link
             href={`/Novels/${novelId}`}
-            className="inline-flex rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-500"
+            className="inline-flex rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-brand-ink hover:bg-brand-hover"
           >
             กลับไปหน้าเรื่อง
           </Link>
@@ -451,13 +452,13 @@ function ManageChaptersPageContent() {
   const isEditingMode = operation === "edit";
 
   return (
-    <main className="min-h-screen bg-[#1c2128] px-4 py-8 text-gray-100 sm:py-10">
+    <main className="min-h-screen bg-page px-4 py-8 text-fg sm:py-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <Link
               href="/Profile?tab=tickets"
-              className="text-sm text-orange-300 hover:underline"
+              className="text-sm text-accent hover:underline"
             >
               ← กลับไปหน้า Tickets ในโปรไฟล์
             </Link>
@@ -465,15 +466,18 @@ function ManageChaptersPageContent() {
               จัดการตอน{novelTitle ? `: ${novelTitle}` : ""}
             </h1>
           </div>
-          <span className="rounded-md border border-gray-600 px-3 py-1 text-xs text-gray-300">
-            ทั้งหมด {chapters.length} ตอน
-          </span>
+          <div className="flex items-center gap-3">
+            <ThemeToggle />
+            <span className="rounded-md border border-line-strong px-3 py-1 text-xs text-fg-soft">
+              ทั้งหมด {chapters.length} ตอน
+            </span>
+          </div>
         </div>
 
         {errorMessage && (
           <p
             role="alert"
-            className="rounded-lg border border-red-700/60 bg-red-950/50 px-4 py-3 text-sm text-red-200"
+            className="rounded-lg border border-danger/50 bg-danger-soft px-4 py-3 text-sm text-danger"
           >
             {errorMessage}
           </p>
@@ -481,19 +485,19 @@ function ManageChaptersPageContent() {
         {successMessage && (
           <p
             role="status"
-            className="rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-4 py-3 text-sm text-emerald-200"
+            className="rounded-lg border border-ok/50 bg-ok/10 px-4 py-3 text-sm text-ok"
           >
             {successMessage}{" "}
             <Link
               href="/Profile?tab=tickets"
-              className="font-semibold underline hover:text-emerald-100"
+              className="font-semibold underline hover:opacity-80"
             >
               ดูสถานะที่แท็บ Tickets
             </Link>
           </p>
         )}
 
-        <section className="rounded-2xl bg-[#d3d5d8] p-5 text-gray-900 shadow-xl sm:p-8">
+        <section className="rounded-2xl border border-line bg-surface p-5 text-fg shadow-xl shadow-black/20 sm:p-8">
           <div className="mb-5 flex items-start justify-between gap-3">
             <h2 className="text-lg font-bold">
               {isEditingMode ? "ขอแก้ไขตอน" : "ขอเพิ่มตอน"}
@@ -503,14 +507,14 @@ function ManageChaptersPageContent() {
                 type="button"
                 onClick={() => void handleGenerateChapterWithAi()}
                 disabled={generatingAi || saving || isQuotaExhausted}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-brand bg-transparent px-4 py-2 text-xs font-bold text-accent transition hover:bg-brand/10 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
               >
                 <span>✦</span>
                 <span>
                   {generatingAi ? "กำลังสร้างตอน..." : "AI สร้างตอน"}
                 </span>
               </button>
-              <span className="text-[11px] font-medium text-gray-700">
+              <span className="text-[11px] font-medium text-muted">
                 {usedQuota !== null && remainingQuota !== null
                   ? `ใช้ไปแล้ว ${usedQuota}/${quotaLimit} ครั้ง · เหลือ ${remainingQuota} ครั้ง`
                   : `กำลังโหลดโควตา... (${quotaLimit} ครั้ง/วัน)`}
@@ -539,7 +543,7 @@ function ManageChaptersPageContent() {
                       event.target.value as ChapterRequestOperation
                     )
                   }
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  className="w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm text-fg outline-none focus:border-brand"
                 >
                   <option value="add">ขอเพิ่มตอน</option>
                   <option value="edit" disabled={chapters.length === 0}>
@@ -563,7 +567,7 @@ function ManageChaptersPageContent() {
                     onChange={(event) =>
                       handleSelectChapterToEdit(event.target.value)
                     }
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                    className="w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm text-fg outline-none focus:border-brand"
                   >
                     <option value="">-- เลือกตอนที่มีอยู่ --</option>
                     {chapters.map((chapter) => (
@@ -604,7 +608,7 @@ function ManageChaptersPageContent() {
                       setChapterNumber(event.target.value);
                     }
                   }}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-700"
+                  className="w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm text-fg outline-none focus:border-brand disabled:cursor-not-allowed disabled:bg-panel disabled:text-muted"
                 />
               </div>
               <div>
@@ -619,7 +623,7 @@ function ManageChaptersPageContent() {
                   type="text"
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  className="w-full rounded-lg border border-line-strong bg-field px-3 py-2 text-sm text-fg outline-none focus:border-brand"
                 />
               </div>
             </div>
@@ -637,7 +641,7 @@ function ManageChaptersPageContent() {
                 rows={18}
                 value={content}
                 onChange={(event) => setContent(event.target.value)}
-                className="w-full resize-y rounded-lg border border-gray-300 bg-white p-3 text-sm leading-7 outline-none focus:border-blue-500"
+                className="w-full resize-y rounded-lg border border-line-strong bg-field p-3 text-sm leading-7 text-fg outline-none focus:border-brand"
               />
             </div>
 
@@ -645,7 +649,7 @@ function ManageChaptersPageContent() {
               <button
                 type="submit"
                 disabled={saving || generatingAi}
-                className="rounded-lg bg-[#0878df] px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+                className="rounded-lg bg-brand px-5 py-2 text-sm font-bold text-brand-ink transition hover:bg-brand-hover disabled:opacity-50"
               >
                 {saving
                   ? "กำลังส่ง Ticket..."
@@ -658,7 +662,7 @@ function ManageChaptersPageContent() {
                   type="button"
                   onClick={() => handleOperationChange("add")}
                   disabled={saving || generatingAi}
-                  className="rounded-lg bg-gray-600 px-5 py-2 text-sm font-bold text-white transition hover:bg-gray-700 disabled:opacity-50"
+                  className="rounded-lg border border-line-strong bg-transparent px-5 py-2 text-sm font-bold text-fg-soft transition hover:bg-fg/10 disabled:opacity-50"
                 >
                   สลับกลับไปขอเพิ่มตอน
                 </button>
@@ -670,14 +674,14 @@ function ManageChaptersPageContent() {
         <section className="space-y-3">
           <h2 className="text-lg font-bold">รายการตอนที่มีอยู่</h2>
           {chapters.length === 0 ? (
-            <div className="rounded-xl border border-gray-700 bg-[#252b33] p-6 text-center text-sm text-gray-400">
+            <div className="rounded-xl border border-line bg-surface p-6 text-center text-sm text-muted">
               ยังไม่มีตอน เริ่มส่งคำขอเพิ่มตอนแรกได้จากแบบฟอร์มด้านบน
             </div>
           ) : (
             chapters.map((chapter) => (
               <article
                 key={chapter.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-700 bg-[#252b33] p-4"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -688,16 +692,16 @@ function ManageChaptersPageContent() {
                     <span
                       className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
                         chapter.approval_status === "approved"
-                          ? "border-green-700 bg-green-950 text-green-300"
+                          ? "border-ok/50 bg-ok/10 text-ok"
                           : chapter.approval_status === "rejected"
-                            ? "border-red-700 bg-red-950 text-red-300"
-                            : "border-amber-700 bg-amber-950 text-amber-300"
+                            ? "border-danger/50 bg-danger-soft text-danger"
+                            : "border-warn/50 bg-warn/10 text-warn"
                       }`}
                     >
                       {chapter.approval_status}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-gray-400">
+                  <p className="mt-1 text-xs text-muted">
                     ส่งเมื่อ{" "}
                     {new Date(chapter.published_at).toLocaleDateString("th-TH")}
                     {" · "}วิว {chapter.views}
@@ -708,19 +712,19 @@ function ManageChaptersPageContent() {
                     <Link
                       href={`/Novels/${novelId}/Chapters/${chapter.chapter_number}`}
                       target="_blank"
-                      className="rounded-md bg-gray-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-gray-500"
+                      className="rounded-md border border-line-strong bg-transparent px-3 py-1.5 text-xs font-semibold text-fg-soft transition hover:bg-fg/10"
                     >
                       ดูตอน
                     </Link>
                   ) : (
-                    <span className="px-3 py-1.5 text-xs text-gray-400">
+                    <span className="px-3 py-1.5 text-xs text-muted">
                       รออนุมัติก่อนเผยแพร่
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => handleEditFromList(chapter)}
-                    className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
+                    className="rounded-md border border-warn/50 bg-transparent px-3 py-1.5 text-xs font-semibold text-warn transition hover:bg-warn/10"
                   >
                     นำมาร่างแก้ไข
                   </button>
@@ -738,7 +742,7 @@ export default function ManageChaptersPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#1c2128] text-gray-200 flex items-center justify-center">
+        <main className="min-h-screen bg-page text-fg-soft flex items-center justify-center">
           กำลังโหลดข้อมูลตอน...
         </main>
       }

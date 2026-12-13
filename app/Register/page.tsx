@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
 import { isPasswordValid } from "@/lib/passwordValidation";
 import Footer from "@/components/Footer";
+import ThemeToggle from "@/components/ThemeToggle";
 import { Eye, EyeOff } from "lucide-react";
 
 export default function RegisterPage() {
@@ -104,6 +105,7 @@ export default function RegisterPage() {
               />
             </svg>
           </Link>
+          <ThemeToggle variant="onDark" />
         </div>
       </header>
 

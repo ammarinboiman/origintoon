@@ -7,6 +7,7 @@ import { Shield, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
 import Footer from "@/components/Footer";
+import ThemeToggle from "@/components/ThemeToggle";
 
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
@@ -249,13 +250,16 @@ export default function LoginPage() {
           </Link>
 
           {/* ปุ่ม ADMIN มุมขวาบน */}
-          <button
-            type="button"
-            onClick={handleOpenAdminModal}
-            className="px-3.5 py-1.5 rounded-md border border-gray-500/80 hover:bg-[#303742] hover:border-gray-400 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
-          >
-            ADMIN
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle variant="onDark" />
+            <button
+              type="button"
+              onClick={handleOpenAdminModal}
+              className="px-3.5 py-1.5 rounded-md border border-gray-500/80 hover:bg-[#303742] hover:border-gray-400 text-xs sm:text-sm font-bold text-white transition cursor-pointer"
+            >
+              ADMIN
+            </button>
+          </div>
         </div>
       </header>
 

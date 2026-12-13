@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface NovelEditValues {
   id: string;
@@ -288,19 +289,22 @@ function EditNovelPageContent() {
   return (
     <main className="min-h-screen bg-[#1c2128] px-4 py-8 text-gray-100 sm:py-10">
       <div className="mx-auto max-w-2xl space-y-6">
-        <div>
-          <Link
-            href="/Profile?tab=novels"
-            className="text-sm text-orange-300 hover:underline"
-          >
-            ← กลับไปนิยายของฉัน
-          </Link>
-          <h1 className="mt-2 text-xl font-bold sm:text-2xl">
-            แก้ไขข้อมูลนิยาย
-          </h1>
-          <p className="mt-1 text-sm text-gray-400">
-            คำขอจะมีผลหลังจากแอดมินตรวจสอบและอนุมัติ
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <Link
+              href="/Profile?tab=novels"
+              className="text-sm text-orange-300 hover:underline"
+            >
+              ← กลับไปนิยายของฉัน
+            </Link>
+            <h1 className="mt-2 text-xl font-bold sm:text-2xl">
+              แก้ไขข้อมูลนิยาย
+            </h1>
+            <p className="mt-1 text-sm text-gray-400">
+              คำขอจะมีผลหลังจากแอดมินตรวจสอบและอนุมัติ
+            </p>
+          </div>
+          <ThemeToggle variant="onDark" />
         </div>
 
         {errorMessage && (
@@ -322,7 +326,7 @@ function EditNovelPageContent() {
 
         <form
           onSubmit={handleSubmit}
-          className="space-y-5 rounded-2xl bg-[#d3d5d8] p-5 text-gray-900 shadow-xl sm:p-8"
+          className="space-y-5 rounded-2xl bg-white p-5 text-gray-900 shadow-xl sm:p-8"
         >
           <div className="flex flex-col items-center">
             <label

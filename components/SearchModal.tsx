@@ -234,6 +234,7 @@ export default function SearchModal({
                             {user.avatar_url ? (
                               <Image
                                 src={user.avatar_url}
+ unoptimized
                                 alt={titleName}
                                 fill
                                 sizes="40px"

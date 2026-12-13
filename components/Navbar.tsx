@@ -6,6 +6,7 @@ import { Bell, LogOut, Mail, Menu, Search, User, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 import AdminNavbar from "@/components/AdminNavbar";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface NavbarProps {
   onSearchClick?: () => void;
@@ -202,6 +203,10 @@ export default function Navbar({ onSearchClick }: NavbarProps) {
             />
           </svg>
         </Link>
+
+        <div className="ml-auto flex items-center">
+          <ThemeToggle variant="onDark" />
+        </div>
 
         <div className="hidden items-center gap-1.5 sm:flex sm:gap-3">
           {user && (

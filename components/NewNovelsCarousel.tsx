@@ -99,6 +99,7 @@ export default function NewNovelsCarousel({
           <Link
             key={novel.id}
             href={`/Novels/${novel.id}`}
+            data-theme-lock
             className={`group relative shrink-0 snap-center w-[var(--w)] ${heightClass} rounded-xl overflow-hidden bg-[#2a3038]`}
           >
             {/* พื้นหลัง: รูปปกเดียวกันแบบเบลอ เพื่อให้เต็มสไลด์แนวกว้าง */}
@@ -170,6 +171,7 @@ export default function NewNovelsCarousel({
             onClick={() =>
               scrollToIndex((active - 1 + novels.length) % novels.length)
             }
+            data-theme-lock
             className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-black/20 hover:bg-black/40 text-white shadow-md transition cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -178,6 +180,7 @@ export default function NewNovelsCarousel({
             type="button"
             aria-label="สไลด์ถัดไป"
             onClick={() => scrollToIndex((active + 1) % novels.length)}
+            data-theme-lock
             className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 items-center justify-center rounded-full bg-black/20 hover:bg-black/40 text-white shadow-md transition cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
