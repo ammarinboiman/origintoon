@@ -14,6 +14,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import {
+  getNovelReadingState,
+  type ChapterReadStatusRow,
+  type ReadingHistoryRow,
+} from "@/lib/readingProgress";
 import { STATUS_LABEL, type NovelStatus } from "@/types/novel";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -54,6 +59,34 @@ function formatDate(date: string) {
   });
 }
 
+function buildChapterHref(params: {
+  novelId: string;
+  chapterNumber: number;
+  pos?: number | null;
+  line?: number | null;
+  isAdminPreview: boolean;
+}) {
+  const search = new URLSearchParams();
+  if (params.isAdminPreview) {
+    search.set("preview", "1");
+  }
+  if (
+    typeof params.line === "number" &&
+    Number.isInteger(params.line) &&
+    params.line >= 0
+  ) {
+    search.set("line", String(params.line));
+  } else if (
+    typeof params.pos === "number" &&
+    Number.isFinite(params.pos) &&
+    params.pos > 0
+  ) {
+    search.set("pos", String(params.pos));
+  }
+  const qs = search.toString();
+  return `/Novels/${params.novelId}/Chapters/${params.chapterNumber}${qs ? `?${qs}` : ""}`;
+}
+
 function NovelDetailContent() {
   const params = useParams<{ id: string }>();
   const searchParams = useSearchParams();
@@ -62,9 +95,18 @@ function NovelDetailContent() {
 
   const [novel, setNovel] = useState<NovelDetail | null>(null);
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
+  const [resumeChapterId, setResumeChapterId] = useState<string | null>(null);
   const [resumeChapterNumber, setResumeChapterNumber] = useState<number | null>(
     null
   );
+  const [resumeScrollPercent, setResumeScrollPercent] = useState<number | null>(
+    null
+  );
+  const [markedChapterId, setMarkedChapterId] = useState<string | null>(null);
+  const [markedLineIndex, setMarkedLineIndex] = useState<number | null>(null);
+  const [statusByChapterId, setStatusByChapterId] = useState<
+    Record<string, ChapterReadStatusRow>
+  >({});
   const [userId, setUserId] = useState<string | null>(null);
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
@@ -80,7 +122,12 @@ function NovelDetailContent() {
       setLoading(true);
       setLoadError("");
       setChapterError("");
+      setResumeChapterId(null);
       setResumeChapterNumber(null);
+      setResumeScrollPercent(null);
+      setMarkedChapterId(null);
+      setMarkedLineIndex(null);
+      setStatusByChapterId({});
       setUserId(null);
       setIsBookmarked(false);
       setBookmarkError("");
@@ -99,9 +146,11 @@ function NovelDetailContent() {
         if (!response.ok || !result.novel) {
           const message = result.message || "เปิดหน้าพรีวิวไม่สำเร็จ";
           console.error("Failed to load admin novel preview:", message);
-          setLoadError(message);
-          setNovel(null);
-          setLoading(false);
+          if (!cancelled) {
+            setLoadError(message);
+            setNovel(null);
+            setLoading(false);
+          }
           return;
         }
         if (cancelled) return;
@@ -156,19 +205,14 @@ function NovelDetailContent() {
         console.error("Failed to load current user:", userError);
       } else if (session?.user) {
         setUserId(session.user.id);
-        const [bookmarkResult, historyResult] = await Promise.all([
+        const [bookmarkResult, readingState] = await Promise.all([
           supabase
             .from("bookmarks")
             .select("novel_id")
             .eq("user_id", session.user.id)
             .eq("novel_id", novelId)
             .maybeSingle(),
-          supabase
-            .from("reading_history")
-            .select("last_chapter_id")
-            .eq("user_id", session.user.id)
-            .eq("novel_id", novelId)
-            .maybeSingle(),
+          getNovelReadingState(session.user.id, novelId),
         ]);
 
         if (cancelled) return;
@@ -179,15 +223,41 @@ function NovelDetailContent() {
           setIsBookmarked(Boolean(bookmarkResult.data));
         }
 
-        const readingHistory = historyResult.data;
-        if (historyResult.error) {
-          console.error("Failed to load reading history:", historyResult.error);
-        } else if (readingHistory?.last_chapter_id) {
+        const history: ReadingHistoryRow | null = readingState.history;
+        if (history?.last_chapter_id) {
           const resumeChapter = availableChapters.find(
-            (chapter) => chapter.id === readingHistory.last_chapter_id
+            (chapter) => chapter.id === history.last_chapter_id
           );
-          setResumeChapterNumber(resumeChapter?.chapter_number ?? null);
+          if (resumeChapter) {
+            setResumeChapterId(resumeChapter.id);
+            setResumeChapterNumber(resumeChapter.chapter_number);
+            setResumeScrollPercent(
+              typeof history.scroll_percent === "number"
+                ? Number(history.scroll_percent)
+                : null
+            );
+          }
         }
+
+        if (history?.marked_chapter_id) {
+          const markedChapter = availableChapters.find(
+            (chapter) => chapter.id === history.marked_chapter_id
+          );
+          if (markedChapter) {
+            setMarkedChapterId(markedChapter.id);
+            setMarkedLineIndex(
+              typeof history.marked_line_index === "number"
+                ? history.marked_line_index
+                : null
+            );
+          }
+        }
+
+        const nextMap: Record<string, ChapterReadStatusRow> = {};
+        readingState.statusMap.forEach((value, key) => {
+          nextMap[key] = value;
+        });
+        setStatusByChapterId(nextMap);
       }
 
       setLoading(false);
@@ -260,7 +330,6 @@ function NovelDetailContent() {
 
   const firstChapter = chapters[0];
   const latestChapter = chapters[chapters.length - 1];
-  const previewQuery = isAdminPreview ? "?preview=1" : "";
   const provider = Array.isArray(novel.provider)
     ? novel.provider[0]
     : novel.provider;
@@ -289,6 +358,7 @@ function NovelDetailContent() {
                 src={novel.cover_url}
                 alt={`ปกเรื่อง ${novel.title}`}
                 fill
+                unoptimized
                 sizes="(max-width: 640px) 144px, 192px"
                 className="object-cover"
                 loading="eager"
@@ -415,14 +485,29 @@ function NovelDetailContent() {
             <div className="flex flex-wrap gap-2 md:justify-end">
               {resumeChapterNumber !== null && (
                 <Link
-                  href={`/Novels/${novel.id}/Chapters/${resumeChapterNumber}${previewQuery}`}
+                  href={buildChapterHref({
+                    novelId: novel.id,
+                    chapterNumber: resumeChapterNumber,
+                    pos: resumeScrollPercent,
+                    line:
+                      markedChapterId === resumeChapterId
+                        ? markedLineIndex
+                        : null,
+                    isAdminPreview,
+                  })}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-400 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-orange-950/30 transition hover:bg-orange-300"
                 >
-                  อ่านต่อ <ArrowRight className="h-4 w-4" />
+                  อ่านต่อ (ตอนที่ {resumeChapterNumber})
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               )}
+
               <Link
-                href={`/Novels/${novel.id}/Chapters/${firstChapter.chapter_number}${previewQuery}`}
+                href={buildChapterHref({
+                  novelId: novel.id,
+                  chapterNumber: firstChapter.chapter_number,
+                  isAdminPreview,
+                })}
                 className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
                   resumeChapterNumber === null
                     ? "bg-orange-500 text-white shadow-lg shadow-orange-950/30 hover:bg-orange-400"
@@ -431,11 +516,16 @@ function NovelDetailContent() {
               >
                 อ่านตอนแรก <ArrowRight className="h-4 w-4" />
               </Link>
+
               {latestChapter &&
                 latestChapter.id !== firstChapter.id &&
                 latestChapter.chapter_number !== resumeChapterNumber && (
                   <Link
-                    href={`/Novels/${novel.id}/Chapters/${latestChapter.chapter_number}${previewQuery}`}
+                    href={buildChapterHref({
+                      novelId: novel.id,
+                      chapterNumber: latestChapter.chapter_number,
+                      isAdminPreview,
+                    })}
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-gray-100 transition hover:border-orange-400/50 hover:bg-white/10"
                   >
                     อ่านตอนล่าสุด
@@ -457,37 +547,65 @@ function NovelDetailContent() {
           </div>
         ) : (
           <ul className="divide-y divide-white/[0.07]">
-            {chapters.map((chapter) => (
-              <li key={chapter.id}>
-                <Link
-                  href={`/Novels/${novel.id}/Chapters/${chapter.chapter_number}${previewQuery}`}
-                  className="group flex items-center gap-4 px-5 py-4 transition hover:bg-white/[0.04] sm:px-7"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-500/10 text-sm font-bold text-orange-300 ring-1 ring-orange-400/15">
-                    {chapter.chapter_number}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold text-gray-100 transition group-hover:text-orange-200">
-                      ตอนที่ {chapter.chapter_number}
-                      {chapter.title ? ` - ${chapter.title}` : ""}
+            {chapters.map((chapter) => {
+              const readInfo = !isAdminPreview
+                ? statusByChapterId[chapter.id]
+                : undefined;
+              const isCompleted = readInfo?.status === "completed";
+
+              return (
+                <li key={chapter.id}>
+                  <Link
+                    href={buildChapterHref({
+                      novelId: novel.id,
+                      chapterNumber: chapter.chapter_number,
+                      isAdminPreview,
+                    })}
+                    className="group flex items-center gap-4 px-5 py-4 transition hover:bg-white/[0.04] sm:px-7"
+                  >
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-500/10 text-sm font-bold text-orange-300 ring-1 ring-orange-400/15">
+                      {chapter.chapter_number}
                     </span>
-                    <span className="mt-1 flex items-center gap-1.5 text-xs text-gray-500">
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      {formatDate(chapter.published_at)}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`truncate font-semibold transition ${
+                            isCompleted
+                              ? "text-gray-400 group-hover:text-gray-300"
+                              : "text-gray-100 group-hover:text-orange-200"
+                          }`}
+                        >
+                          ตอนที่ {chapter.chapter_number}
+                          {chapter.title ? ` - ${chapter.title}` : ""}
+                        </span>
+                        {isCompleted && (
+                          <span className="shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                            อ่านจบแล้ว
+                          </span>
+                        )}
+                        {readInfo?.status === "reading" && (
+                          <span className="shrink-0 rounded-full border border-orange-400/30 bg-orange-500/15 px-2.5 py-0.5 text-xs font-semibold text-orange-300">
+                            กำลังอ่าน
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 flex items-center gap-1.5 text-xs text-gray-500">
+                        <CalendarDays className="h-3.5 w-3.5" />
+                        {formatDate(chapter.published_at)}
+                      </span>
                     </span>
-                  </span>
-                  <span className="hidden items-center gap-1.5 text-xs text-gray-500 sm:flex">
-                    <Eye className="h-3.5 w-3.5" />
-                    {chapter.views.toLocaleString("th-TH")}
-                  </span>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-gray-500 transition group-hover:translate-x-1 group-hover:text-orange-300" />
-                </Link>
-              </li>
-            ))}
+                    <span className="hidden items-center gap-1.5 text-xs text-gray-500 sm:flex">
+                      <Eye className="h-3.5 w-3.5" />
+                      {chapter.views.toLocaleString("th-TH")}
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-gray-500 transition group-hover:translate-x-1 group-hover:text-orange-300" />
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
-
     </main>
   );
 }
