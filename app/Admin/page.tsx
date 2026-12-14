@@ -969,7 +969,6 @@ export default function AdminDashboardPage() {
   return (
     <div data-theme-lock className="min-h-screen bg-[#181c22] text-white font-sans">
       <AdminNavbar />
-
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5">
           <div className="bg-[#1e2530] border border-gray-700/70 rounded-xl p-4">

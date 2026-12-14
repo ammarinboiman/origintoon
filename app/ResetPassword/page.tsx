@@ -8,6 +8,10 @@ import { supabase } from "@/lib/supabase";
 import Footer from "@/components/Footer";
 import { isPasswordValid } from "@/lib/passwordValidation";
 
+function stripThaiChars(value: string): string {
+  return value.replace(/[\u0E00-\u0E7F]/g, "");
+}
+
 export default function ResetPasswordPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -15,6 +19,7 @@ export default function ResetPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [thaiWarning, setThaiWarning] = useState(false);
 
   const isPasswordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
@@ -23,6 +28,27 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkAdminSession = async () => {
+      try {
+        const res = await fetch("/api/admin/verify", { cache: "no-store" });
+        if (!cancelled && res.ok) {
+          const data: { verified?: boolean } = await res.json();
+          if (data.verified === true) {
+            router.replace("/Admin");
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void checkAdminSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   useEffect(() => {
     let mounted = true;
@@ -41,6 +67,22 @@ export default function ResetPasswordPage() {
       subscription.unsubscribe();
     };
   }, []);
+
+  const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setThaiWarning(raw !== sanitized);
+    setPassword(sanitized);
+  };
+
+  const handleConfirmPasswordChange = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setThaiWarning(raw !== sanitized);
+    setConfirmPassword(sanitized);
+  };
 
   const requestReset = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -159,7 +201,7 @@ export default function ResetPasswordPage() {
                       minLength={8}
                       required
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={handlePasswordChange}
                       placeholder="อย่างน้อย 8 ตัวอักษร (A-Z, 0-9)"
                       className="w-full rounded-md bg-[#dcdcdc] text-black pl-3 pr-9 h-11 outline-none focus:ring-2 focus:ring-orange-500"
                     />
@@ -198,7 +240,7 @@ export default function ResetPasswordPage() {
                       minLength={8}
                       required
                       value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onChange={handleConfirmPasswordChange}
                       placeholder="กรอกรหัสผ่านอีกครั้ง"
                       className={`w-full rounded-md bg-[#dcdcdc] text-black pl-3 pr-9 h-11 outline-none transition ${
                         isPasswordMismatch
@@ -223,6 +265,12 @@ export default function ResetPasswordPage() {
                       )}
                     </button>
                   </div>
+
+                  {thaiWarning && (
+                    <p className="text-xs font-medium text-amber-300">
+                      กรุณาเปลี่ยนแป้นพิมพ์เป็นภาษาอังกฤษ
+                    </p>
+                  )}
 
                   {isPasswordMismatch && (
                     <p className="text-xs font-medium leading-snug text-red-400">

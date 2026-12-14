@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -10,6 +10,10 @@ import Footer from "@/components/Footer";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Eye, EyeOff } from "lucide-react";
 
+function stripThaiChars(value: string): string {
+  return value.replace(/[\u0E00-\u0E7F]/g, "");
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const [username, setUsername] = useState("");
@@ -18,12 +22,45 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [thaiWarning, setThaiWarning] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkAdminSession = async () => {
+      try {
+        const res = await fetch("/api/admin/verify", { cache: "no-store" });
+        if (!cancelled && res.ok) {
+          const data: { verified?: boolean } = await res.json();
+          if (data.verified === true) {
+            router.replace("/Admin");
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void checkAdminSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // ตัดอักขระภาษาไทยออกอัตโนมัติ (ช่วง ก-๛) เพื่อกันพิมพ์ภาษาไทยค้างในช่องรหัสผ่าน
-    const sanitized = e.target.value.replace(/[\u0E00-\u0E7F]/g, "");
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setThaiWarning(raw !== sanitized);
     setPassword(sanitized);
   };
+
+  const handleConfirmPasswordChange = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setThaiWarning(raw !== sanitized);
+    setConfirmPassword(sanitized);
+  };
+
   const isPasswordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
 
@@ -64,8 +101,6 @@ export default function RegisterPage() {
 
       if (signUpError) throw signUpError;
 
-      // If email confirmation is disabled, create the profile immediately.
-      // If confirmation is required, profile creation will happen after login.
       if (data.session && data.user) {
         await ensureMyProfile();
         router.replace("/");
@@ -82,7 +117,6 @@ export default function RegisterPage() {
 
   return (
     <div className="min-h-screen bg-[#222830] text-white flex flex-col font-sans">
-      {/* Header - เหมือน Login */}
       <header className="w-full border-b border-gray-600/70 bg-[#1e2227]/95 backdrop-blur-sm sticky top-0 z-50">
         <div className="px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
           <Link href="/" className="flex items-center gap-1.5 sm:gap-2.5 group shrink-0">
@@ -90,7 +124,6 @@ export default function RegisterPage() {
               <span className="text-white">Origin</span>
               <span className="text-[#FFEBCD] font-bold">TOON</span>
             </div>
-            {/* Swirl Icon SVG */}
             <svg
               className="w-5 h-5 sm:w-7 sm:h-7 text-white transition-transform duration-500 group-hover:rotate-180"
               viewBox="0 0 32 32"
@@ -121,7 +154,6 @@ export default function RegisterPage() {
 
         <div className="w-full max-w-[320px] bg-[#c9c9c9] rounded-lg px-7 py-6 shadow-md mb-12">
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            {/* Username (เก็บใน metadata) */}
             <div className="flex flex-col gap-1.5">
               <label htmlFor="username" className="text-xs sm:text-sm font-bold text-black">
                 Username
@@ -137,7 +169,6 @@ export default function RegisterPage() {
               />
             </div>
 
-            {/* Email */}
             <div className="flex flex-col gap-1.5">
               <label htmlFor="email" className="text-xs sm:text-sm font-bold text-black">
                 Email
@@ -153,7 +184,6 @@ export default function RegisterPage() {
               />
             </div>
 
-            {/* Password */}
             <div className="flex flex-col gap-1">
               <label
                 htmlFor="password"
@@ -192,7 +222,6 @@ export default function RegisterPage() {
               </p>
             </div>
 
-            {/* Confirm Password */}
             <div className="flex flex-col gap-1">
               <label
                 htmlFor="confirmPassword"
@@ -206,7 +235,7 @@ export default function RegisterPage() {
                   id="confirmPassword"
                   type={showConfirmPassword ? "text" : "password"}
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={handleConfirmPasswordChange}
                   placeholder="ยืนยันรหัสผ่านอีกครั้ง"
                   required
                   className={`w-full h-9 pl-3 pr-9 rounded-md border bg-white text-sm text-black placeholder:text-gray-400 outline-none transition ${
@@ -232,6 +261,12 @@ export default function RegisterPage() {
                   )}
                 </button>
               </div>
+
+              {thaiWarning && (
+                <p className="text-xs font-medium leading-snug text-amber-800">
+                  กรุณาเปลี่ยนแป้นพิมพ์เป็นภาษาอังกฤษ
+                </p>
+              )}
 
               {isPasswordMismatch && (
                 <p className="text-xs font-medium leading-snug text-red-600">

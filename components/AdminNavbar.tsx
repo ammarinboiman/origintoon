@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import ThemeToggle from "@/components/ThemeToggle";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu, Search, Shield, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import ThemeToggle from "@/components/ThemeToggle";
 
 interface AdminNavbarProps {
   onSearchClick?: () => void;
@@ -14,6 +14,8 @@ interface AdminNavbarProps {
 export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const isAdminDashboard =
+    pathname === "/Admin" || pathname?.startsWith("/Admin/");
   const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const menuOpen = openMenuPath === pathname;
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -128,7 +130,9 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <ThemeToggle variant="onDark" />
+          {/* แสดงปุ่มสลับธีมเฉพาะเมื่อไม่ได้อยู่ที่หน้า /Admin */}
+          {!isAdminDashboard && <ThemeToggle variant="onDark" />}
+
           {pathname !== "/" && (
             <Link
               href="/"
@@ -148,7 +152,7 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
               <span>ค้นหา</span>
             </button>
           )}
-          {pathname !== "/Admin" && (
+          {!isAdminDashboard && (
             <Link
               href="/Admin"
               aria-label={

@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Shield, X } from "lucide-react";
+import { Eye, EyeOff, Shield, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
 import Footer from "@/components/Footer";
 import ThemeToggle from "@/components/ThemeToggle";
+
+function stripThaiChars(value: string): string {
+  return value.replace(/[\u0E00-\u0E7F]/g, "");
+}
 
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
@@ -23,7 +27,6 @@ function translateAuthError(message: string): string {
   return message;
 }
 
-// อนุญาตเฉพาะ path ภายในเว็บ (กัน open redirect)
 function getSafeNext(): string | null {
   if (typeof window === "undefined") return null;
   const next = new URLSearchParams(window.location.search).get("next");
@@ -57,8 +60,12 @@ export default function LoginPage() {
     getAdminFlowSnapshot,
     getServerAdminFlowSnapshot
   );
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [thaiWarning, setThaiWarning] = useState(false);
+
   const [error, setError] = useState("");
   const [notice] = useState(() => {
     if (typeof window === "undefined") return "";
@@ -70,15 +77,42 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  // State สำหรับ Modal OnlyDEV
+  // State สำหรับ Modal OnlyADMIN
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [adminPromptDismissed, setAdminPromptDismissed] = useState(false);
   const isAdminModalVisible =
     isAdminModalOpen || (isAdminFlow && !adminPromptDismissed);
   const [adminCode, setAdminCode] = useState("");
+  const [showAdminCode, setShowAdminCode] = useState(false);
+  const [adminThaiWarning, setAdminThaiWarning] = useState(false);
   const [adminError, setAdminError] = useState("");
+  const [adminLocked, setAdminLocked] = useState(false);
   const [adminLoading, setAdminLoading] = useState(false);
+  const adminInputRef = useRef<HTMLInputElement>(null);
 
+  // ถ้าล็อกอินแอดมินอยู่แล้ว ให้ดีดกลับ /Admin ทันที
+  useEffect(() => {
+    let cancelled = false;
+    const checkAdminSession = async () => {
+      try {
+        const res = await fetch("/api/admin/verify", { cache: "no-store" });
+        if (!cancelled && res.ok) {
+          const data: { verified?: boolean } = await res.json();
+          if (data.verified === true) {
+            router.replace("/Admin");
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void checkAdminSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  // เช็กสถานะ User ปกติจาก Supabase
   useEffect(() => {
     if (getAdminFlowSnapshot()) return;
 
@@ -106,6 +140,20 @@ export default function LoginPage() {
     };
   }, [isAdminFlow, router]);
 
+  const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setThaiWarning(raw !== sanitized);
+    setPassword(sanitized);
+  };
+
+  const handleAdminCodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const sanitized = stripThaiChars(raw);
+    setAdminThaiWarning(raw !== sanitized);
+    setAdminCode(sanitized);
+  };
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
@@ -128,6 +176,7 @@ export default function LoginPage() {
       const message =
         err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการเข้าสู่ระบบ";
       setError(translateAuthError(message));
+      setPassword("");
     } finally {
       setLoading(false);
     }
@@ -165,6 +214,8 @@ export default function LoginPage() {
 
   const handleOpenAdminModal = () => {
     setAdminCode("");
+    setShowAdminCode(false);
+    setAdminThaiWarning(false);
     setAdminError("");
     setAdminPromptDismissed(false);
     setIsAdminModalOpen(true);
@@ -175,6 +226,8 @@ export default function LoginPage() {
     setAdminPromptDismissed(true);
     setIsAdminModalOpen(false);
     setAdminCode("");
+    setShowAdminCode(false);
+    setAdminThaiWarning(false);
     setAdminError("");
   };
 
@@ -200,9 +253,16 @@ export default function LoginPage() {
 
       if (!res.ok) {
         setAdminError(data.message || "รหัสผ่านไม่ถูกต้อง");
+        setAdminCode("");
+        if (res.status === 429 || data.locked) {
+          setAdminLocked(true);
+        } else {
+          setTimeout(() => adminInputRef.current?.focus(), 0);
+        }
         return;
       }
 
+      setAdminLocked(false);
       setAdminPromptDismissed(true);
       setIsAdminModalOpen(false);
       setAdminCode("");
@@ -293,26 +353,45 @@ export default function LoginPage() {
                 placeholder="example@email.com"
                 autoComplete="email"
                 required
-                className="w-full h-[30px] px-2 rounded-sm bg-white text-black text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full h-9 px-3 rounded-md border border-gray-300 bg-white text-black text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
               />
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1">
               <label
                 htmlFor="password"
                 className="text-xs sm:text-sm font-bold text-black"
               >
                 Password
               </label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-                className="w-full h-[30px] px-2 rounded-sm bg-white text-black text-sm outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <div className="relative flex items-center">
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={handlePasswordChange}
+                  autoComplete="current-password"
+                  required
+                  className="w-full h-9 pl-3 pr-9 rounded-md border border-gray-300 bg-white text-black text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                  className="absolute right-2 p-1 text-gray-500 hover:text-gray-800 rounded transition"
+                >
+                  {showPassword ? (
+                    <Eye className="w-4 h-4" />
+                  ) : (
+                    <EyeOff className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              {thaiWarning && (
+                <p className="text-[11px] font-medium text-amber-800">
+                  กรุณาเปลี่ยนแป้นพิมพ์เป็นภาษาอังกฤษ
+                </p>
+              )}
             </div>
 
             {error && (
@@ -425,16 +504,37 @@ export default function LoginPage() {
                 >
                   รหัสผ่านผู้ดูแลระบบ
                 </label>
-                <input
-                  id="admin-code"
-                  type="password"
-                  value={adminCode}
-                  onChange={(e) => setAdminCode(e.target.value)}
-                  placeholder="กรอกรหัสผ่าน"
-                  autoFocus
-                  required
-                  className="w-full h-10 px-3 rounded-md bg-white text-black text-sm outline-none focus:ring-2 focus:ring-[#f97316]"
-                />
+                <div className="relative flex items-center">
+                  <input
+                    ref={adminInputRef}
+                    id="admin-code"
+                    type={showAdminCode ? "text" : "password"}
+                    value={adminCode}
+                    onChange={handleAdminCodeChange}
+                    disabled={adminLocked || adminLoading}
+                    placeholder="กรอกรหัสผ่าน"
+                    autoFocus
+                    required
+                    className="w-full h-10 pl-3 pr-9 rounded-md bg-white text-black text-sm outline-none focus:ring-2 focus:ring-[#f97316] disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminCode((prev) => !prev)}
+                    aria-label={showAdminCode ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                    className="absolute right-2.5 p-1 text-gray-500 hover:text-gray-800 rounded transition"
+                  >
+                    {showAdminCode ? (
+                      <Eye className="w-4 h-4" />
+                    ) : (
+                      <EyeOff className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                {adminThaiWarning && (
+                  <p className="mt-1 text-[11px] text-amber-300">
+                    กรุณาเปลี่ยนแป้นพิมพ์เป็นภาษาอังกฤษ
+                  </p>
+                )}
               </div>
 
               {adminError && (
@@ -454,7 +554,7 @@ export default function LoginPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={adminLoading}
+                  disabled={adminLoading || adminLocked}
                   className="px-4 py-1.5 rounded-md bg-[#f97316] hover:bg-orange-600 text-white text-xs font-bold transition disabled:opacity-50"
                 >
                   {adminLoading ? "กำลังตรวจสอบ..." : "เข้าสู่ระบบ"}

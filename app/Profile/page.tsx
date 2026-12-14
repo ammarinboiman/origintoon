@@ -172,6 +172,7 @@ function ProfilePageContent({
   const [member, setMember] = useState<MemberInfo | null>(null);
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [isOwnProfile, setIsOwnProfile] = useState(true);
+  const [isAdminSession, setIsAdminSession] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [myNovels, setMyNovels] = useState<MyNovelItem[]>([]);
   const [savedNovels, setSavedNovels] = useState<SavedNovelItem[]>([]);
@@ -218,15 +219,32 @@ function ProfilePageContent({
       setCurrentPage(1);
       setSavedNovels([]);
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const [
+        {
+          data: { user },
+        },
+        adminVerified,
+      ] = await Promise.all([
+        supabase.auth.getUser(),
+        fetch("/api/admin/verify", { cache: "no-store" })
+          .then(async (res) => {
+            if (!res.ok) return false;
+            const data: { verified?: boolean } = await res.json();
+            return data.verified === true;
+          })
+          .catch(() => false),
+      ]);
 
       if (isCancelled) return;
+      setIsAdminSession(adminVerified);
 
       const targetUserId = requestedUserId || user?.id || null;
 
       if (!targetUserId) {
+        if (adminVerified) {
+          router.replace("/Admin");
+          return;
+        }
         router.push("/Login");
         return;
       }
@@ -404,12 +422,12 @@ function ProfilePageContent({
                   const novel = savedNovelById.get(id);
                   return novel
                     ? [
-                        {
-                          id: novel.id,
-                          title: novel.title,
-                          coverUrl: novel.cover_url,
-                        },
-                      ]
+                      {
+                        id: novel.id,
+                        title: novel.title,
+                        coverUrl: novel.cover_url,
+                      },
+                    ]
                     : [];
                 })
               );
@@ -776,8 +794,8 @@ function ProfilePageContent({
       <header className="w-full border-b border-gray-600/70 bg-[#1e2227]/95 sticky top-0 z-50">
         <div className="h-10 px-3 sm:px-6 grid grid-cols-3 items-center">
           <Link
-            href="/Profile"
-            aria-label="ข้อมูลสมาชิก"
+            href={isAdminSession && !userId ? "/Admin" : "/Profile"}
+            aria-label={isAdminSession && !userId ? "หน้าแอดมิน" : "ข้อมูลสมาชิก"}
             className="flex justify-start text-white hover:text-[#f97316] transition-colors"
           >
             <UserRound size={21} fill="white" strokeWidth={2} />
@@ -793,13 +811,15 @@ function ProfilePageContent({
 
           <div className="flex items-center justify-end gap-2">
             <ThemeToggle variant="onDark" />
-            <Link
-              href="/messages"
-              aria-label="ข้อความ"
-              className="flex text-white hover:text-[#f97316] transition-colors"
-            >
-              <Mail size={21} strokeWidth={2.5} />
-            </Link>
+            {!(isAdminSession && !userId) && (
+              <Link
+                href="/messages"
+                aria-label="ข้อความ"
+                className="flex text-white hover:text-[#f97316] transition-colors"
+              >
+                <Mail size={21} strokeWidth={2.5} />
+              </Link>
+            )}
           </div>
         </div>
       </header>
@@ -822,14 +842,15 @@ function ProfilePageContent({
         {!isOwnProfile && (
           <div className="flex items-center justify-end mb-3">
             <Link
-              href="/Profile"
+              href={isAdminSession && !userId ? "/Admin" : "/Profile"}
               className="text-xs sm:text-sm text-[#f97316] hover:underline"
             >
-              กลับไปหน้าโปรไฟล์ของฉัน
+              {isAdminSession && !userId
+                ? "กลับไปหน้าแอดมิน"
+                : "กลับไปหน้าโปรไฟล์ของฉัน"}
             </Link>
           </div>
         )}
-
         {isOwnProfile && (
           <section className="mb-8 min-w-0">
             <h1 className="text-2xl font-bold mb-4">ข้อมูลสมาชิก</h1>
@@ -940,33 +961,30 @@ function ProfilePageContent({
             <button
               type="button"
               onClick={() => setProfileTab("tickets")}
-              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                profileTab === "tickets"
-                  ? "border-[#f97316] text-[#f97316]"
-                  : "border-transparent text-gray-400 hover:text-white"
-              }`}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${profileTab === "tickets"
+                ? "border-[#f97316] text-[#f97316]"
+                : "border-transparent text-gray-400 hover:text-white"
+                }`}
             >
               Tickets
             </button>
             <button
               type="button"
               onClick={() => setProfileTab("novels")}
-              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                profileTab === "novels"
-                  ? "border-[#f97316] text-[#f97316]"
-                  : "border-transparent text-gray-400 hover:text-white"
-              }`}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${profileTab === "novels"
+                ? "border-[#f97316] text-[#f97316]"
+                : "border-transparent text-gray-400 hover:text-white"
+                }`}
             >
               ผลงานนิยายของฉัน
             </button>
             <button
               type="button"
               onClick={() => setProfileTab("bookmarks")}
-              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${
-                profileTab === "bookmarks"
-                  ? "border-[#f97316] text-[#f97316]"
-                  : "border-transparent text-gray-400 hover:text-white"
-              }`}
+              className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${profileTab === "bookmarks"
+                ? "border-[#f97316] text-[#f97316]"
+                : "border-transparent text-gray-400 hover:text-white"
+                }`}
             >
               ชั้นหนังสือที่บันทึก
             </button>
@@ -1105,11 +1123,10 @@ function ProfilePageContent({
                               </td>
                               <td className="whitespace-nowrap px-4 py-4">
                                 <span
-                                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
-                                    isOpen
-                                      ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                                      : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                                  }`}
+                                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${isOpen
+                                    ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                                    }`}
                                 >
                                   {isOpen ? (
                                     <Clock3 className="h-3.5 w-3.5" />
@@ -1252,25 +1269,23 @@ function ProfilePageContent({
                       <p className="mt-1 flex flex-wrap items-center gap-2 text-xs sm:text-sm">
                         <span className="text-gray-400">สถานะ:</span>
                         <span
-                          className={`font-semibold ${
-                            novel.status === "ongoing"
-                              ? "text-green-300"
-                              : novel.status === "completed"
-                                ? "text-blue-300"
-                                : "text-gray-300"
-                          }`}
+                          className={`font-semibold ${novel.status === "ongoing"
+                            ? "text-green-300"
+                            : novel.status === "completed"
+                              ? "text-blue-300"
+                              : "text-gray-300"
+                            }`}
                         >
                           {STATUS_LABEL[novel.status]}
                         </span>
                         {isOwnProfile && (
                           <span
-                            className={`font-semibold ${
-                              novel.approvalStatus === "approved"
-                                ? "text-green-300"
-                                : novel.approvalStatus === "rejected"
-                                  ? "text-red-300"
-                                  : "text-amber-300"
-                            }`}
+                            className={`font-semibold ${novel.approvalStatus === "approved"
+                              ? "text-green-300"
+                              : novel.approvalStatus === "rejected"
+                                ? "text-red-300"
+                                : "text-amber-300"
+                              }`}
                           >
                             {novel.approvalStatus}
                           </span>
@@ -1357,11 +1372,10 @@ function ProfilePageContent({
                       type="button"
                       onClick={() => setCurrentPage(page)}
                       aria-current={currentPage === page ? "page" : undefined}
-                      className={`w-9 h-9 rounded transition-colors text-sm ${
-                        currentPage === page
-                          ? "bg-[#f97316] text-white"
-                          : "bg-[#303a46] text-gray-300 hover:bg-[#46515f]"
-                      }`}
+                      className={`w-9 h-9 rounded transition-colors text-sm ${currentPage === page
+                        ? "bg-[#f97316] text-white"
+                        : "bg-[#303a46] text-gray-300 hover:bg-[#46515f]"
+                        }`}
                     >
                       {page}
                     </button>
@@ -1527,12 +1541,12 @@ function ProfilePageContent({
 
                 {(newTicketType === "publish_novel" ||
                   newTicketType === "publish_novel_ai") && (
-                  <div className="mt-5 rounded-xl border border-orange-500/30 bg-orange-500/10 p-4 text-sm leading-6 text-orange-100">
-                    {newTicketType === "publish_novel_ai"
-                      ? "ไปหน้าสร้างนิยายด้วย AI เพื่อให้ช่วยร่างชื่อเรื่องและเรื่องย่อ จากนั้นตรวจแก้ข้อมูลและส่งคำขออนุมัติได้เหมือนการเพิ่มผลงานปกติ"
-                      : "กรอกข้อมูลนิยายผ่านแบบฟอร์มเดิม ระบบจะสร้าง Ticket ขออนุมัติให้อัตโนมัติ"}
-                  </div>
-                )}
+                    <div className="mt-5 rounded-xl border border-orange-500/30 bg-orange-500/10 p-4 text-sm leading-6 text-orange-100">
+                      {newTicketType === "publish_novel_ai"
+                        ? "ไปหน้าสร้างนิยายด้วย AI เพื่อให้ช่วยร่างชื่อเรื่องและเรื่องย่อ จากนั้นตรวจแก้ข้อมูลและส่งคำขออนุมัติได้เหมือนการเพิ่มผลงานปกติ"
+                        : "กรอกข้อมูลนิยายผ่านแบบฟอร์มเดิม ระบบจะสร้าง Ticket ขออนุมัติให้อัตโนมัติ"}
+                    </div>
+                  )}
 
                 {[
                   "manage_chapter",
@@ -1540,90 +1554,110 @@ function ProfilePageContent({
                   "delete_novel",
                   "edit_novel",
                 ].includes(newTicketType) && (
-                  <div className="mt-5 space-y-4 rounded-xl border border-gray-700 bg-[#1b2026] p-4 sm:p-5">
-                    <label className="block space-y-2 text-sm text-gray-300">
-                      <span>
-                        เลือกนิยาย <span className="text-rose-400">*</span>
-                      </span>
-                      <select
-                        required
-                        value={ticketNovelId}
-                        onChange={(event) => {
-                          const novelId = event.target.value;
-                          setTicketNovelId(novelId);
-                          setTicketRequestReason("");
-                          if (newTicketType === "delete_chapter") {
-                            void loadTicketChapters(novelId);
-                          }
-                        }}
-                        className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
-                      >
-                        <option value="">-- เลือกนิยายของคุณ --</option>
-                        {myNovels.map((novel) => (
-                          <option key={novel.id} value={novel.id}>
-                            {novel.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <div className="mt-5 space-y-4 rounded-xl border border-gray-700 bg-[#1b2026] p-4 sm:p-5">
+                      <label className="block space-y-2 text-sm text-gray-300">
+                        <span>
+                          เลือกนิยาย <span className="text-rose-400">*</span>
+                        </span>
+                        <select
+                          required
+                          value={ticketNovelId}
+                          onChange={(event) => {
+                            const novelId = event.target.value;
+                            setTicketNovelId(novelId);
+                            setTicketRequestReason("");
+                            if (newTicketType === "delete_chapter") {
+                              void loadTicketChapters(novelId);
+                            }
+                          }}
+                          className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
+                        >
+                          <option value="">-- เลือกนิยายของคุณ --</option>
+                          {myNovels.map((novel) => (
+                            <option key={novel.id} value={novel.id}>
+                              {novel.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
 
-                    {newTicketType === "manage_chapter" && (
-                      <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm leading-6 text-emerald-100">
-                        เลือกนิยายแล้วกด “ไปหน้าจัดการตอน” เพื่อเพิ่มหรือแก้ไขตอนและใช้ปุ่ม AI สร้างตอนได้ทันที
-                      </p>
-                    )}
+                      {newTicketType === "manage_chapter" && (
+                        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm leading-6 text-emerald-100">
+                          เลือกนิยายแล้วกด “ไปหน้าจัดการตอน” เพื่อเพิ่มหรือแก้ไขตอนและใช้ปุ่ม AI สร้างตอนได้ทันที
+                        </p>
+                      )}
 
-                    {newTicketType === "edit_novel" && (
-                      <p className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm leading-6 text-blue-100">
-                        เลือกนิยายแล้วกด “ไปแก้ไขข้อมูล” เพื่อแก้ไขภาพปก ชื่อเรื่อง
-                        หรือผู้แต่ง ระบบจะส่งคำขอให้แอดมินตรวจสอบ
-                      </p>
-                    )}
+                      {newTicketType === "edit_novel" && (
+                        <p className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm leading-6 text-blue-100">
+                          เลือกนิยายแล้วกด “ไปแก้ไขข้อมูล” เพื่อแก้ไขภาพปก ชื่อเรื่อง
+                          หรือผู้แต่ง ระบบจะส่งคำขอให้แอดมินตรวจสอบ
+                        </p>
+                      )}
 
-                    {newTicketType === "delete_chapter" && (
-                      <>
-                        {noAvailableChapters && (
-                          <p
-                            role="status"
-                            className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
-                          >
-                            นิยายเรื่อง &quot;
-                            {myNovels.find(
-                              (novel) => novel.id === ticketNovelId
-                            )?.title ?? "ที่เลือก"}&quot; ไม่มีตอน
-                            จึงไม่สามารถส่งคำขอลบตอนได้
-                          </p>
-                        )}
+                      {newTicketType === "delete_chapter" && (
+                        <>
+                          {noAvailableChapters && (
+                            <p
+                              role="status"
+                              className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200"
+                            >
+                              นิยายเรื่อง &quot;
+                              {myNovels.find(
+                                (novel) => novel.id === ticketNovelId
+                              )?.title ?? "ที่เลือก"}&quot; ไม่มีตอน
+                              จึงไม่สามารถส่งคำขอลบตอนได้
+                            </p>
+                          )}
+                          <label className="block space-y-2 text-sm text-gray-300">
+                            <span>
+                              เลือกตอนที่ต้องการลบ{" "}
+                              <span className="text-rose-400">*</span>
+                            </span>
+                            <select
+                              required
+                              value={ticketChapterId}
+                              onChange={(event) =>
+                                setTicketChapterId(event.target.value)
+                              }
+                              disabled={
+                                ticketChaptersLoading ||
+                                ticketChapters.length === 0 ||
+                                Boolean(ticketChapterError)
+                              }
+                              className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400 disabled:opacity-50"
+                            >
+                              <option value="">-- เลือกตอน --</option>
+                              {ticketChapters.map((chapter) => (
+                                <option key={chapter.id} value={chapter.id}>
+                                  ตอนที่ {chapter.chapter_number}
+                                  {chapter.title ? ` - ${chapter.title}` : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block space-y-2 text-sm text-gray-300">
+                            <span>
+                              เหตุผลในการลบ{" "}
+                              <span className="text-rose-400">*</span>
+                            </span>
+                            <textarea
+                              required
+                              maxLength={2000}
+                              rows={3}
+                              value={ticketRequestReason}
+                              onChange={(event) =>
+                                setTicketRequestReason(event.target.value)
+                              }
+                              className="w-full resize-y rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      {newTicketType === "delete_novel" && (
                         <label className="block space-y-2 text-sm text-gray-300">
                           <span>
-                            เลือกตอนที่ต้องการลบ{" "}
-                            <span className="text-rose-400">*</span>
-                          </span>
-                          <select
-                            required
-                            value={ticketChapterId}
-                            onChange={(event) =>
-                              setTicketChapterId(event.target.value)
-                            }
-                            disabled={
-                              ticketChaptersLoading ||
-                              ticketChapters.length === 0 ||
-                              Boolean(ticketChapterError)
-                            }
-                            className="w-full rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400 disabled:opacity-50"
-                          >
-                            <option value="">-- เลือกตอน --</option>
-                            {ticketChapters.map((chapter) => (
-                              <option key={chapter.id} value={chapter.id}>
-                                ตอนที่ {chapter.chapter_number}
-                                {chapter.title ? ` - ${chapter.title}` : ""}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="block space-y-2 text-sm text-gray-300">
-                          <span>
-                            เหตุผลในการลบ{" "}
+                            เหตุผลในการลบผลงาน{" "}
                             <span className="text-rose-400">*</span>
                           </span>
                           <textarea
@@ -1637,29 +1671,9 @@ function ProfilePageContent({
                             className="w-full resize-y rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
                           />
                         </label>
-                      </>
-                    )}
-
-                    {newTicketType === "delete_novel" && (
-                      <label className="block space-y-2 text-sm text-gray-300">
-                        <span>
-                          เหตุผลในการลบผลงาน{" "}
-                          <span className="text-rose-400">*</span>
-                        </span>
-                        <textarea
-                          required
-                          maxLength={2000}
-                          rows={3}
-                          value={ticketRequestReason}
-                          onChange={(event) =>
-                            setTicketRequestReason(event.target.value)
-                          }
-                          className="w-full resize-y rounded-lg border border-gray-600 bg-[#242930] px-3 py-3 text-white outline-none focus:border-orange-400"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
+                      )}
+                    </div>
+                  )}
 
                 {ticketSubmitError && (
                   <p role="alert" className="mt-4 text-sm text-rose-300">
@@ -1676,7 +1690,7 @@ function ProfilePageContent({
                     ยกเลิก
                   </button>
                   {newTicketType === "publish_novel" ||
-                  newTicketType === "publish_novel_ai" ? (
+                    newTicketType === "publish_novel_ai" ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -1781,7 +1795,7 @@ function ProfilePageContent({
                     รายละเอียด
                   </h3>
                   {selectedTicketRequest?.kind === "edit_novel" &&
-                  selectedTicketRequest.coverUrl ? (
+                    selectedTicketRequest.coverUrl ? (
                     <>
                       <p className="mb-3 whitespace-pre-wrap break-words leading-6 text-gray-300">
                         {selectedTicketDetailsHeading}
