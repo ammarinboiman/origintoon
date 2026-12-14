@@ -8,6 +8,7 @@ import {
 } from "@/lib/ticketRequests";
 import { scanLanguages, type LanguageAlert } from "@/lib/languageScan";
 import { scanProfanity, type ProfanityAlert } from "@/lib/profanity";
+import { scanSpam, type SpamAlert } from "@/lib/spamScan";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
 type AiRiskLevel = "low" | "medium" | "high";
@@ -24,6 +25,8 @@ interface AiScreeningResult {
   languageAlert?: LanguageAlert | null;
   /** ผลสแกนคำหยาบ (ไทย/อังกฤษ/จีน) — มีค่าเมื่อพบคำหยาบ */
   profanityAlert?: ProfanityAlert | null;
+  /** ผลสแกนโฆษณา/ลิงก์/เบอร์โทร/LINE ID ด้วย regex (ไม่ใช้ AI) — มีค่าเมื่อพบ */
+  spamAlert?: SpamAlert | null;
   /** ภาษาอื่นที่ใช้อักษรละติน ซึ่ง AI สงสัยว่ามี (เช่น เวียดนาม อินโดนีเซีย) */
   otherLanguages?: string[];
 }
@@ -427,18 +430,41 @@ async function runAutoAiScreening(params: {
 }): Promise<AiScreeningResult> {
   const languageAlert = scanLanguages(params.scanText);
   const profanityAlert = scanProfanity(params.scanText);
+  const spamAlert = scanSpam(params.scanText);
   const languagePreScan = [
     describeLanguageScan(languageAlert),
     profanityAlert.hasProfanity
       ? `ผลสแกนคำหยาบอัตโนมัติ: ${profanityAlert.headline}`
       : "ผลสแกนคำหยาบอัตโนมัติ: ไม่พบคำหยาบจากรายการที่ระบบรู้จัก",
+    spamAlert.hasSpam
+      ? `ผลสแกนลิงก์/เบอร์โทร/LINE ID/ข้อความโฆษณาอัตโนมัติ (regex): ${spamAlert.headline} — ตัวอย่าง: ${spamAlert.samples
+          .map((item) => item.text)
+          .join(" | ")} (ให้ประเมินเพียงว่าเป็นส่วนหนึ่งของเนื้อเรื่องหรือเป็นโฆษณาจริง ไม่ต้องค้นหาซ้ำ)`
+      : "ผลสแกนลิงก์/เบอร์โทร/LINE ID/ข้อความโฆษณาอัตโนมัติ (regex): ไม่พบ",
   ].join("\n");
   const result = await runAiScreeningCore({
     cacheKey: params.cacheKey,
     contentDescription: params.contentDescription,
     languagePreScan,
   });
-  const merged = mergeLanguageAlert(result, languageAlert);
+  let merged = mergeLanguageAlert(result, languageAlert);
+
+  if (spamAlert.hasSpam) {
+    // พบลิงก์/ช่องทางติดต่อ → อย่างน้อยต้องเป็น "ควรระวัง" ให้แอดมินเห็นก่อนอนุมัติ
+    merged = {
+      ...merged,
+      spamAlert,
+      riskLevel: merged.riskLevel === "low" ? "medium" : merged.riskLevel,
+      statusLabel:
+        merged.riskLevel === "low"
+          ? "พบลิงก์/ช่องทางติดต่อ — ตรวจก่อนอนุมัติ"
+          : merged.statusLabel,
+      flags: [spamAlert.headline, ...merged.flags].slice(0, 10),
+    };
+  } else {
+    merged = { ...merged, spamAlert: null };
+  }
+
   if (!profanityAlert.hasProfanity) return { ...merged, profanityAlert: null };
   return {
     ...merged,

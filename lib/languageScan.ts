@@ -7,6 +7,7 @@
  */
 
 import { findProfanity } from "@/lib/profanity";
+import { findSpam } from "@/lib/spamScan";
 
 export interface LanguageAlertItem {
   code: string;
@@ -180,7 +181,7 @@ export function scanLanguages(text: string): LanguageAlert {
   return { hasForeign, items, scannedLetters: letters, headline };
 }
 
-export type SegmentKind = "normal" | "foreign" | "profanity";
+export type SegmentKind = "normal" | "foreign" | "spam" | "profanity";
 
 export interface TextSegment {
   text: string;
@@ -203,13 +204,13 @@ function markRange(marks: Uint8Array, start: number, end: number, value: number)
 }
 
 /**
- * แบ่งข้อความเป็นช่วงปกติ / ต่างภาษา (ส้ม) / คำหยาบ (แดง) เพื่อไฮไลต์ในหน้า Preview ของแอดมิน
- * ลำดับความสำคัญเมื่อซ้อนกัน: คำหยาบ > ต่างภาษา
+ * แบ่งข้อความเป็นช่วงปกติ / ต่างภาษา (ส้ม) / โฆษณา-ลิงก์-ช่องทางติดต่อ (ฟ้า) / คำหยาบ (แดง) เพื่อไฮไลต์ในหน้า Preview ของแอดมิน
+ * ลำดับความสำคัญเมื่อซ้อนกัน: คำหยาบ > โฆษณา/ติดต่อ > ต่างภาษา
  */
 export function splitFlaggedSegments(text: string, maxSegments = 4000): TextSegment[] {
   if (!text) return [];
 
-  // 0 = ปกติ, 1 = ต่างภาษา, 2 = คำหยาบ
+  // 0 = ปกติ, 1 = ต่างภาษา, 2 = โฆษณา/ติดต่อ, 3 = คำหยาบ
   const marks = new Uint8Array(text.length);
 
   for (const match of text.matchAll(FOREIGN_RUN)) {
@@ -230,11 +231,15 @@ export function splitFlaggedSegments(text: string, maxSegments = 4000): TextSegm
     }
   }
 
-  for (const hit of findProfanity(text)) {
+  for (const hit of findSpam(text)) {
     markRange(marks, hit.start, hit.end, 2);
   }
 
-  const kinds: SegmentKind[] = ["normal", "foreign", "profanity"];
+  for (const hit of findProfanity(text)) {
+    markRange(marks, hit.start, hit.end, 3);
+  }
+
+  const kinds: SegmentKind[] = ["normal", "foreign", "spam", "profanity"];
   const segments: TextSegment[] = [];
   let start = 0;
   for (let i = 1; i <= text.length; i += 1) {

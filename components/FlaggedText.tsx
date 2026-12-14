@@ -4,6 +4,7 @@ import { splitFlaggedSegments } from "@/lib/languageScan";
 /**
  * แสดงข้อความพร้อมไฮไลต์จุดที่แอดมินควรตรวจ (ใช้ในหน้า Preview ของแอดมิน)
  * - ส้ม: ตัวอักษรต่างภาษา (นอกเหนือไทย/อังกฤษ รวมภาษาจีน)
+ * - ฟ้า: โฆษณา / ลิงก์ / เบอร์โทร / LINE ID / ช่องทางติดต่อ
  * - แดง: คำหยาบ
  */
 export default function FlaggedText({ text }: { text: string }) {
@@ -17,6 +18,17 @@ export default function FlaggedText({ text }: { text: string }) {
               key={index}
               className="rounded bg-orange-500/30 px-0.5 text-orange-100 underline decoration-orange-400"
               title="ตัวอักษรนอกเหนือไทย/อังกฤษ (รวมภาษาจีน)"
+            >
+              {segment.text}
+            </mark>
+          );
+        }
+        if (segment.kind === "spam") {
+          return (
+            <mark
+              key={index}
+              className="rounded bg-sky-500/30 px-0.5 text-sky-100 underline decoration-sky-400 decoration-dotted"
+              title="โฆษณา / ลิงก์ / ช่องทางติดต่อ"
             >
               {segment.text}
             </mark>

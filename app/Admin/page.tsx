@@ -19,6 +19,7 @@ import {
   FileText,
   Eye,
   Languages,
+  Link2,
   X,
 } from "lucide-react";
 import AdminNavbar from "@/components/AdminNavbar";
@@ -30,6 +31,9 @@ import {
   type TicketRequest,
 } from "@/lib/ticketRequests";
 import FlaggedText from "@/components/FlaggedText";
+import ReasonAssist from "@/components/ReasonAssist";
+import ChangeSummaryPanel from "@/components/ChangeSummaryPanel";
+import type { ReasonAction } from "@/lib/reasonDraft";
 
 type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -45,7 +49,16 @@ interface AiScreeningResult {
   checkedAt: string;
   languageAlert?: LanguageAlert | null;
   profanityAlert?: ProfanityAlert | null;
+  spamAlert?: SpamAlert | null;
   otherLanguages?: string[];
+}
+
+interface SpamAlert {
+  hasSpam: boolean;
+  count: number;
+  kinds: { kind: string; label: string; count: number }[];
+  samples: { kind: string; text: string }[];
+  headline: string;
 }
 
 interface ProfanityAlert {
@@ -260,6 +273,7 @@ function RequestPreviewModal({
   const profanityAlert = screening?.profanityAlert?.hasProfanity
     ? screening.profanityAlert
     : null;
+  const spamAlert = screening?.spamAlert?.hasSpam ? screening.spamAlert : null;
 
   const diffRow = (label: string, before: string, after: string) => {
     const changed = before.trim() !== after.trim();
@@ -337,6 +351,20 @@ function RequestPreviewModal({
               คำหยาบถูกไฮไลต์สีแดงในเนื้อหาด้านล่าง
             </p>
           </div>
+        )}
+
+        {spamAlert && (
+          <div className="rounded-lg border border-sky-500 bg-sky-950/70 p-3 text-xs text-sky-100 space-y-1">
+            <p className="font-bold">⚠ {spamAlert.headline}</p>
+            <p className="text-sky-200/80">
+              ลิงก์ / เบอร์โทร / LINE ID / ข้อความโฆษณา ถูกไฮไลต์สีฟ้าในเนื้อหาด้านล่าง
+            </p>
+          </div>
+        )}
+
+        {((request.kind === "manage_chapter" && request.operation === "edit") ||
+          request.kind === "edit_novel") && (
+          <ChangeSummaryPanel ticketId={ticket.id} />
         )}
 
         {request.kind === "manage_chapter" && (
@@ -495,6 +523,17 @@ function AiStatusBadgeAndButton({
         >
           <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
           <span className="break-words">⚠ {screening.profanityAlert.headline}</span>
+        </button>
+      )}
+      {screening.spamAlert?.hasSpam && (
+        <button
+          type="button"
+          onClick={() => onOpenReview({ itemTitle, screening })}
+          title="คลิกเพื่อดูลิงก์/ช่องทางติดต่อที่พบ"
+          className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded border border-sky-500 bg-sky-950/90 text-[11px] font-bold text-sky-200 hover:bg-sky-900 transition cursor-pointer text-left"
+        >
+          <Link2 className="w-3.5 h-3.5 shrink-0" />
+          <span className="break-words">⚠ {screening.spamAlert.headline}</span>
         </button>
       )}
       {languageChipText && (
@@ -681,6 +720,7 @@ export default function AdminDashboardPage() {
     }
   };
 
+  // อนุมัติเว้นว่างได้ / ปฏิเสธ-ลบ-ตอบ Ticket ต้องมีเหตุผลเสมอ (เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น)
   const handleConfirmActionWithNote = async (
     e: React.FormEvent<HTMLFormElement>
   ) => {
@@ -849,6 +889,39 @@ export default function AdminDashboardPage() {
     screeningsByKey as Record<string, AiScreeningResult>
   ).filter((item) => item.profanityAlert?.hasProfanity).length;
 
+  // ตัวช่วยร่างเหตุผล (ไม่ใช้ AI): ใช้เฉพาะตอนปฏิเสธ/ลบ ส่วนการอนุมัติเว้นว่างได้
+  let reasonAssistAction: ReasonAction | null = null;
+  let reasonAssistScreening: AiScreeningResult | undefined;
+  let reasonAssistCommentText: string | undefined;
+  if (actionModal) {
+    if (actionModal.mode === "reject_novel") {
+      reasonAssistAction = "reject";
+      reasonAssistScreening = screeningsByKey[`novel:${actionModal.novel.id}`];
+    } else if (actionModal.mode === "reject_chapter") {
+      reasonAssistAction = "reject";
+      reasonAssistScreening = screeningsByKey[`chapter:${actionModal.chapter.id}`];
+    } else if (actionModal.mode === "delete_novel") {
+      reasonAssistAction = "delete";
+      reasonAssistScreening = screeningsByKey[`novel:${actionModal.novel.id}`];
+    } else if (actionModal.mode === "delete_chapter") {
+      reasonAssistAction = "delete";
+      reasonAssistScreening = screeningsByKey[`chapter:${actionModal.chapter.id}`];
+    } else if (actionModal.mode === "delete_comment") {
+      reasonAssistAction = "comment";
+      reasonAssistCommentText = actionModal.comment.content;
+    } else if (
+      actionModal.mode === "respond_ticket" &&
+      actionModal.decision === "reject"
+    ) {
+      reasonAssistAction = "reject";
+      reasonAssistScreening = screeningsByKey[`ticket:${actionModal.ticket.id}`];
+    }
+  }
+
+  const spamAlertCount = Object.values(
+    screeningsByKey as Record<string, AiScreeningResult>
+  ).filter((item) => item.spamAlert?.hasSpam).length;
+
   const pendingNovelsCount = novels.filter(
     (n) => n.approval_status === "pending"
   ).length;
@@ -953,6 +1026,19 @@ export default function AdminDashboardPage() {
             <span>
               มี <b>{profanityAlertCount}</b> รายการที่รอตรวจและพบคำหยาบ
               — ดูป้ายสีแดง “⚠ พบคำหยาบ” ในแต่ละรายการก่อนอนุมัติ
+            </span>
+          </div>
+        )}
+
+        {spamAlertCount > 0 && (
+          <div
+            role="alert"
+            className="rounded-lg border border-sky-500 bg-sky-950/60 px-4 py-3 text-sm text-sky-100 flex items-start gap-2"
+          >
+            <Link2 className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>
+              มี <b>{spamAlertCount}</b> รายการที่รอตรวจและพบลิงก์ / เบอร์โทร / LINE ID / ข้อความโฆษณา
+              — ดูป้ายสีฟ้า “⚠ พบโฆษณา/ช่องทางติดต่อ” ในแต่ละรายการก่อนอนุมัติ
             </span>
           </div>
         )}
@@ -1829,6 +1915,27 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
+            {reviewModal.screening.spamAlert?.hasSpam && (
+              <div className="rounded-lg border border-sky-500 bg-sky-950/60 p-3 space-y-2">
+                <p className="text-xs font-bold text-sky-200">
+                  ⚠ {reviewModal.screening.spamAlert.headline}
+                </p>
+                <p className="text-[11px] text-sky-200/70">
+                  ตรวจด้วยกฎ (regex) ไม่ได้ใช้ AI — ดูบริบทเองว่าเป็นส่วนของเนื้อเรื่องหรือโฆษณาจริง
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {reviewModal.screening.spamAlert.samples.map((item, idx) => (
+                    <span
+                      key={`${item.kind}-${idx}`}
+                      className="rounded-md bg-[#0f172a]/80 border border-sky-800/60 px-2.5 py-1 text-xs text-sky-50 break-all"
+                    >
+                      {item.text}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="rounded-lg bg-[#0f172a] border border-gray-700 p-3 space-y-1">
               <p className="text-xs font-bold text-[#FFEBCD]">สรุปภาพรวมจาก AI</p>
               <p className="text-xs text-gray-200 leading-relaxed">
@@ -1910,7 +2017,7 @@ export default function AdminDashboardPage() {
           }}
         >
           <div
-            className="w-full max-w-md bg-[#1e293b] border border-gray-600 rounded-xl p-5 text-white shadow-2xl space-y-4"
+            className="w-full max-w-lg bg-[#1e293b] border border-gray-600 rounded-xl p-5 text-white shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-bold text-[#f97316]">
@@ -1961,6 +2068,25 @@ export default function AdminDashboardPage() {
                         ? "ข้อความจากทีมงาน *"
                         : "ระบุเหตุผลจากแอดมิน *"}
                 </label>
+                {reasonAssistAction && (
+                  <div className="mb-2">
+                    <ReasonAssist
+                      action={reasonAssistAction}
+                      signals={
+                        reasonAssistScreening
+                          ? {
+                              profanity: reasonAssistScreening.profanityAlert,
+                              language: reasonAssistScreening.languageAlert,
+                              spam: reasonAssistScreening.spamAlert,
+                            }
+                          : undefined
+                      }
+                      scanText={reasonAssistCommentText}
+                      value={reasonNote}
+                      onChange={setReasonNote}
+                    />
+                  </div>
+                )}
                 <textarea
                   id="admin-reason"
                   rows={3}
