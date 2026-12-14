@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import ThemeToggle from "@/components/ThemeToggle";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu, Search, Shield, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -127,6 +128,7 @@ export default function AdminNavbar({ onSearchClick }: AdminNavbarProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <ThemeToggle variant="onDark" />
           {pathname !== "/" && (
             <Link
               href="/"

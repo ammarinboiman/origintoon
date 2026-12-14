@@ -1,10 +1,15 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import {
+  duplicateTicketMessage,
+  findPendingDuplicateTicket,
+  type TicketRequest,
+} from "@/lib/ticketRequests";
 import ThemeToggle from "@/components/ThemeToggle";
 
 interface NovelEditValues {
@@ -34,6 +39,7 @@ function EditNovelPageContent() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const submitLockRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -152,6 +158,7 @@ function EditNovelPageContent() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitLockRef.current) return;
     setErrorMessage(null);
     setSuccessMessage(null);
     if (!novel || !userId) return;
@@ -187,9 +194,24 @@ function EditNovelPageContent() {
       return;
     }
 
+    submitLockRef.current = true;
     setSaving(true);
     let uploadedCoverPath: string | null = null;
     try {
+      // เคยส่งคำขอแก้ไขนิยายเรื่องนี้แล้วและยังรอตรวจ → ไม่ส่งซ้ำ (เช็กก่อนอัปโหลดปก)
+      const duplicate = await findPendingDuplicateTicket(supabase, userId, {
+        kind: "edit_novel",
+        novelId: novel.id,
+        novelTitle: novel.title,
+        title: nextTitle,
+        author: nextAuthor,
+        coverUrl: null,
+      } satisfies TicketRequest);
+      if (duplicate) {
+        setErrorMessage(duplicateTicketMessage(duplicate));
+        return;
+      }
+
       let nextCoverUrl = coverUrl;
       if (coverFile) {
         const extension =
@@ -256,6 +278,7 @@ function EditNovelPageContent() {
         error instanceof Error ? error.message : "ส่งคำขอแก้ไขนิยายไม่สำเร็จ"
       );
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };

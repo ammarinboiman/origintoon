@@ -51,6 +51,8 @@ export interface Chapter {
   approval_status: ApprovalStatus;
   views: number;
   published_at: string;
+  summary?: string | null;            // สรุปเนื้อหาตอน (ให้ AI ใช้เป็นบริบท)
+  summary_updated_at?: string | null;
 }
 
 export interface Bookmark {

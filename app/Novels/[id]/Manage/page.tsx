@@ -1,11 +1,21 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useState } from "react";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import { supabase } from "@/lib/supabase";
-import type { TicketRequest } from "@/lib/ticketRequests";
+import {
+  duplicateTicketMessage,
+  findPendingDuplicateTicket,
+  type TicketRequest,
+} from "@/lib/ticketRequests";
 import type { Chapter } from "@/types/novel";
 
 type ChapterRequestOperation = "add" | "edit";
@@ -29,6 +39,8 @@ function ManageChaptersPageContent() {
   const [loading, setLoading] = useState(true);
   const [canManageChapters, setCanManageChapters] = useState(false);
   const [saving, setSaving] = useState(false);
+  // กันกดส่งซ้ำรัวๆ ก่อน state saving อัปเดต
+  const submitLockRef = useRef(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [usedQuota, setUsedQuota] = useState<number | null>(null);
   const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
@@ -341,6 +353,7 @@ function ManageChaptersPageContent() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitLockRef.current) return;
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -378,6 +391,7 @@ function ManageChaptersPageContent() {
       return;
     }
 
+    submitLockRef.current = true;
     setSaving(true);
     try {
       const isEditing = operation === "edit" && selectedChapter !== null;
@@ -391,6 +405,17 @@ function ManageChaptersPageContent() {
         chapterTitle: title.trim() || null,
         content: trimmedContent,
       };
+
+      // เคยส่งคำขอเดียวกันแล้วและยังรอตรวจ → ไม่ส่งซ้ำ
+      const duplicate = await findPendingDuplicateTicket(
+        supabase,
+        userId,
+        requestPayload
+      );
+      if (duplicate) {
+        setErrorMessage(duplicateTicketMessage(duplicate));
+        return;
+      }
 
       const { error } = await supabase.from("tickets").insert({
         user_id: userId,
@@ -418,6 +443,7 @@ function ManageChaptersPageContent() {
         error instanceof Error ? error.message : "ส่งคำขอจัดการตอนไม่สำเร็จ"
       );
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };

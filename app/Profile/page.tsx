@@ -25,6 +25,8 @@ import { supabase } from "@/lib/supabase";
 import { ensureMyProfile } from "@/lib/profiles";
 import { STATUS_LABEL, type NovelStatus, type Profile } from "@/types/novel";
 import {
+  duplicateTicketMessage,
+  findPendingDuplicateTicket,
   formatTicketRequestDetails,
   parseTicketRequestDetails,
   ticketRequestLabelFromTitle,
@@ -699,6 +701,17 @@ function ProfilePageContent({
             reason,
           };
           title = `คำขอลบผลงาน: ${novel.title}`;
+        }
+
+        // เคยส่งคำขอเดียวกันแล้วและยังรอตรวจ → ไม่ส่งซ้ำ
+        const duplicate = await findPendingDuplicateTicket(
+          supabase,
+          userId,
+          request
+        );
+        if (duplicate) {
+          setTicketSubmitError(duplicateTicketMessage(duplicate));
+          return;
         }
 
         details = JSON.stringify(request);

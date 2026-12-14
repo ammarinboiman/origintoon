@@ -235,3 +235,76 @@ export function ticketRequestLabelFromTitle(title: string): string | null {
   if (title.startsWith("คำขอลบผลงาน:")) return "ลบผลงาน";
   return null;
 }
+/** คีย์ระบุว่า "คำขอนี้ขอทำอะไรกับอะไร" ใช้เทียบหาคำขอซ้ำที่ยังรอตรวจ */
+export function ticketRequestDuplicateKey(request: TicketRequest): string {
+  switch (request.kind) {
+    case "manage_chapter":
+      return `manage_chapter:${request.operation}:${request.novelId}:${request.chapterNumber}`;
+    case "delete_chapter":
+      return `delete_chapter:${request.novelId}:${request.chapterNumber}`;
+    case "delete_novel":
+      return `delete_novel:${request.novelId}`;
+    case "edit_novel":
+      return `edit_novel:${request.novelId}`;
+  }
+}
+
+interface PendingTicketLookupClient {
+  from: (table: "tickets") => {
+    select: (columns: string) => {
+      eq: (column: string, value: string) => {
+        eq: (column: string, value: string) => {
+          like: (
+            column: string,
+            pattern: string
+          ) => PromiseLike<{
+            data: Array<{
+              id: string;
+              title: string;
+              details: string | null;
+              created_at: string;
+            }> | null;
+            error: { message: string } | null;
+          }>;
+        };
+      };
+    };
+  };
+}
+
+/**
+ * หาคำขอที่ "ส่งไปแล้วและยังรอตรวจ (pending)" ของผู้ใช้คนนี้ ที่ขอเรื่องเดียวกัน
+ * เช่น เพิ่มตอนที่ 1 ของนิยายเรื่องเดิมซ้ำ → คืนรายการเดิมเพื่อบอกผู้ใช้ ไม่ให้ส่งซ้ำ
+ * ถ้าตรวจไม่สำเร็จ (เช่น เน็ตหลุด) คืน null เพื่อไม่ขวางผู้ใช้ — ฝั่งแอดมินยังเห็นคำขอซ้ำได้
+ */
+export async function findPendingDuplicateTicket(
+  client: unknown,
+  userId: string,
+  request: TicketRequest
+): Promise<{ id: string; title: string; created_at: string } | null> {
+  const key = ticketRequestDuplicateKey(request);
+  const { data, error } = await (client as PendingTicketLookupClient)
+    .from("tickets")
+    .select("id, title, details, created_at")
+    .eq("user_id", userId)
+    .eq("status", "pending")
+    .like("details", `%"novelId":${JSON.stringify(request.novelId)}%`);
+
+  if (error || !data) return null;
+
+  for (const row of data) {
+    const existing = parseTicketRequestDetails(row.details);
+    if (existing && ticketRequestDuplicateKey(existing) === key) {
+      return { id: row.id, title: row.title, created_at: row.created_at };
+    }
+  }
+  return null;
+}
+
+export function duplicateTicketMessage(existing: {
+  title: string;
+  created_at: string;
+}): string {
+  const sentAt = new Date(existing.created_at).toLocaleString("th-TH");
+  return `คุณส่งคำขอนี้ไปแล้วและยังรอแอดมินตรวจสอบอยู่ ("${existing.title}" ส่งเมื่อ ${sentAt}) ไม่ต้องส่งซ้ำ ถ้าต้องการแก้ไขให้รอผลก่อน`;
+}
