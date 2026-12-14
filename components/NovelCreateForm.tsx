@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  ClipboardPaste,
   Copy,
   Library,
   Mail,
@@ -65,6 +66,8 @@ function detectAdultContent(
   if (!combined) return false;
   return NSFW_KEYWORDS.some((keyword) => combined.includes(keyword));
 }
+
+const CUSTOM_PRESET_ID = "custom";
 
 const NOVEL_PROMPT_PRESETS = [
   {
@@ -210,10 +213,15 @@ export default function NovelCreateForm({
 
   // AI Draft States
   const [aiPrompt, setAiPrompt] = useState("");
+  // "custom" = ระบุเอง (ค่าเริ่มต้น) → ไม่ส่งชื่อแนวไปให้ AI
   const [selectedPresetId, setSelectedPresetId] = useState<string>(
-    NOVEL_PROMPT_PRESETS[0].id
+    CUSTOM_PRESET_ID
   );
   const [copiedPreset, setCopiedPreset] = useState(false);
+  const [pastedPreset, setPastedPreset] = useState(false);
+  const [showFullPreset, setShowFullPreset] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const [generatingDraft, setGeneratingDraft] = useState(false);
   const [usedQuota, setUsedQuota] = useState<number | null>(null);
   const [remainingQuota, setRemainingQuota] = useState<number | null>(null);
@@ -223,9 +231,9 @@ export default function NovelCreateForm({
   const isQuotaExhausted =
     aiMode && remainingQuota !== null && remainingQuota <= 0;
 
+  // null เมื่อเลือก "ระบุเอง"
   const activePreset =
-    NOVEL_PROMPT_PRESETS.find((p) => p.id === selectedPresetId) ??
-    NOVEL_PROMPT_PRESETS[0];
+    NOVEL_PROMPT_PRESETS.find((p) => p.id === selectedPresetId) ?? null;
 
   const refreshNovelQuota = async (accessToken: string) => {
     const response = await fetch("/api/ai/quota?feature=novel_draft", {
@@ -240,7 +248,14 @@ export default function NovelCreateForm({
     if (typeof data.remaining === "number") setRemainingQuota(data.remaining);
   };
 
+  const handleSelectPreset = (id: string) => {
+    setSelectedPresetId(id);
+    setConfirmReplace(false);
+    setShowFullPreset(false);
+  };
+
   const handleCopyPreset = async () => {
+    if (!activePreset) return;
     try {
       await navigator.clipboard.writeText(activePreset.template);
       setCopiedPreset(true);
@@ -250,9 +265,27 @@ export default function NovelCreateForm({
     }
   };
 
-  const handleApplyPresetToPrompt = () => {
+  const applyTemplate = (mode: "replace" | "append") => {
+    if (!activePreset) return;
     setErrorMsg(null);
-    setAiPrompt(activePreset.template);
+    setConfirmReplace(false);
+    const next =
+      mode === "append" && aiPrompt.trim()
+        ? `${aiPrompt.trimEnd()}\n\n${activePreset.template}`
+        : activePreset.template;
+    setAiPrompt(next.slice(0, 2000));
+    setPastedPreset(true);
+    setTimeout(() => setPastedPreset(false), 2000);
+    requestAnimationFrame(() => promptRef.current?.focus());
+  };
+
+  // กด "วางลงช่อง": ถ้าช่องว่างอยู่ → วางเลย / ถ้ามีข้อความอยู่แล้ว → ถามก่อนว่าจะแทนที่หรือต่อท้าย
+  const handleApplyPresetToPrompt = () => {
+    if (aiPrompt.trim() && aiPrompt.trim() !== activePreset?.template.trim()) {
+      setConfirmReplace(true);
+      return;
+    }
+    applyTemplate("replace");
   };
 
   const handleGenerateDraft = async () => {
@@ -282,7 +315,8 @@ export default function NovelCreateForm({
         },
         body: JSON.stringify({
           premise,
-          genreLabel: activePreset.label,
+          // ส่งชื่อแนวเฉพาะเมื่อผู้ใช้เลือก preset เอง (โหมด "ระบุเอง" ไม่ส่ง)
+          ...(activePreset ? { genreLabel: activePreset.label } : {}),
         }),
       });
       const result = await response.json();
@@ -590,74 +624,175 @@ export default function NovelCreateForm({
                 </span>
               </div>
               <p className="text-sm text-fg-soft">
-                เลือกโครงร่างตัวอย่าง (Preset) ไปวางหรือคัดลอก แล้วแก้ไขข้อความในวงเล็บ{" "}
-                <span className="font-semibold">[...]</span> ตามต้องการ
+                พิมพ์แนวคิดของคุณเองได้เลย หรือเลือกแนวเพื่อดูโครงร่างตัวอย่างไปปรับใช้
               </p>
 
-              <div className="space-y-2 rounded-lg border border-line bg-field p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {NOVEL_PROMPT_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => setSelectedPresetId(preset.id)}
-                        className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                          selectedPresetId === preset.id
-                            ? "bg-brand text-brand-ink"
-                            : "border border-line-strong text-fg-soft hover:border-brand hover:text-accent"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
+              <div className="space-y-3 rounded-lg border border-line bg-field p-3">
+                <div
+                  className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 sm:flex-wrap sm:overflow-visible"
+                  role="group"
+                  aria-label="เลือกวิธีเริ่มต้น"
+                >
+                  {[
+                    { id: CUSTOM_PRESET_ID, label: "ระบุเอง" },
+                    ...NOVEL_PROMPT_PRESETS.map((p) => ({
+                      id: p.id,
+                      label: p.label,
+                    })),
+                  ].map((chip) => (
                     <button
+                      key={chip.id}
                       type="button"
-                      onClick={() => void handleCopyPreset()}
-                      className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-transparent px-2.5 py-1 text-xs font-semibold text-fg-soft hover:bg-fg/10"
+                      aria-pressed={selectedPresetId === chip.id}
+                      onClick={() => handleSelectPreset(chip.id)}
+                      className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                        selectedPresetId === chip.id
+                          ? "bg-brand text-brand-ink"
+                          : "border border-line-strong text-fg-soft hover:border-brand hover:text-accent"
+                      }`}
                     >
-                      {copiedPreset ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-ok" />
-                          คัดลอกแล้ว
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          คัดลอก
-                        </>
-                      )}
+                      {chip.label}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleApplyPresetToPrompt}
-                      className="rounded-md bg-brand px-2.5 py-1 text-xs font-semibold text-brand-ink hover:bg-brand-hover"
-                    >
-                      วางลงช่อง
-                    </button>
-                  </div>
+                  ))}
                 </div>
 
-                <pre className="whitespace-pre-wrap rounded bg-surface p-2 font-sans text-xs leading-relaxed text-fg-soft">
-                  {activePreset.template}
-                </pre>
+                {activePreset ? (
+                  <>
+                    <div>
+                      <pre
+                        className={`whitespace-pre-wrap rounded bg-surface p-2 font-sans text-xs leading-relaxed text-fg-soft ${
+                          showFullPreset
+                            ? "max-h-72 overflow-auto"
+                            : "max-h-24 overflow-hidden"
+                        }`}
+                      >
+                        {activePreset.template}
+                      </pre>
+                      <button
+                        type="button"
+                        onClick={() => setShowFullPreset((v) => !v)}
+                        aria-expanded={showFullPreset}
+                        className="mt-1 text-xs font-semibold text-accent hover:underline"
+                      >
+                        {showFullPreset ? "ย่อโครงร่าง" : "ดูโครงร่างทั้งหมด"}
+                      </button>
+                    </div>
+
+                    {confirmReplace ? (
+                      <div
+                        role="alert"
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-xs text-fg"
+                      >
+                        <span className="mr-auto">
+                          ช่องด้านล่างมีข้อความอยู่แล้ว ต้องการทำอย่างไร?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => applyTemplate("replace")}
+                          className="rounded-md bg-brand px-2.5 py-1 font-semibold text-brand-ink hover:bg-brand-hover"
+                        >
+                          แทนที่ทั้งหมด
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyTemplate("append")}
+                          className="rounded-md border border-line-strong px-2.5 py-1 font-semibold text-fg-soft hover:bg-fg/10"
+                        >
+                          ต่อท้าย
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmReplace(false)}
+                          className="rounded-md px-2.5 py-1 font-semibold text-muted hover:text-fg"
+                        >
+                          ยกเลิก
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleApplyPresetToPrompt}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-brand-ink hover:bg-brand-hover"
+                        >
+                          {pastedPreset ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              วางแล้ว
+                            </>
+                          ) : (
+                            <>
+                              <ClipboardPaste className="h-3.5 w-3.5" />
+                              วางลงช่องด้านล่าง
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPreset()}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-line-strong bg-transparent px-3 py-1.5 text-xs font-semibold text-fg-soft hover:bg-fg/10"
+                        >
+                          {copiedPreset ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-ok" />
+                              คัดลอกแล้ว
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              คัดลอก
+                            </>
+                          )}
+                        </button>
+                        <span className="text-[11px] text-muted">
+                          แก้ข้อความในวงเล็บ [...] ให้เป็นของคุณ
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs leading-relaxed text-muted">
+                    ตัวอย่างที่ควรเล่า: แนวเรื่อง ตัวละครหลัก ฉากหรือโลกที่เกิดเรื่อง
+                    และปมหลักของเรื่อง ยิ่งละเอียด AI ยิ่งร่างได้ตรงใจ
+                  </p>
+                )}
               </div>
 
-              <textarea
-                value={aiPrompt}
-                onChange={(event) => setAiPrompt(event.target.value)}
-                maxLength={2000}
-                rows={6}
-                placeholder="วางโครงร่างจากด้านบน หรือพิมพ์แนวคิด ตัวละคร และฉากที่อยากเขียน..."
-                className="w-full rounded-lg border border-line-strong bg-field p-3 text-sm text-fg outline-none placeholder:text-muted focus:border-brand"
-              />
+              <div>
+                <label
+                  htmlFor="ai-prompt"
+                  className="mb-1 block text-xs font-semibold text-fg-soft"
+                >
+                  แนวคิดนิยายของคุณ
+                </label>
+                <textarea
+                  id="ai-prompt"
+                  ref={promptRef}
+                  value={aiPrompt}
+                  onChange={(event) => setAiPrompt(event.target.value)}
+                  maxLength={2000}
+                  rows={6}
+                  placeholder={
+                    activePreset
+                      ? "วางโครงร่างจากด้านบน แล้วแก้ไขให้เป็นของคุณ..."
+                      : "พิมพ์แนวคิด ตัวละคร และฉากที่อยากเขียนได้เลย เช่น หญิงสาวที่ค้นพบว่าห้องสมุดเก่าในเมืองเป็นประตูไปยังโลกอื่น..."
+                  }
+                  className="w-full rounded-lg border border-line-strong bg-field p-3 text-sm text-fg outline-none placeholder:text-muted focus:border-brand"
+                />
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-muted">
-                  {aiPrompt.length}/2000
-                </span>
+                <div className="flex items-center gap-3 text-xs text-muted">
+                  <span>{aiPrompt.length}/2000</span>
+                  {aiPrompt && (
+                    <button
+                      type="button"
+                      onClick={() => setAiPrompt("")}
+                      className="underline-offset-2 hover:text-fg hover:underline"
+                    >
+                      ล้างข้อความ
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleGenerateDraft()}

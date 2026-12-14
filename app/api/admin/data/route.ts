@@ -6,6 +6,7 @@ import {
   parseTicketRequestDetails,
   ticketRequestLabelFromTitle,
 } from "@/lib/ticketRequests";
+import { scanLanguages, type LanguageAlert } from "@/lib/languageScan";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
 type AiRiskLevel = "low" | "medium" | "high";
@@ -18,6 +19,10 @@ interface AiScreeningResult {
   flags: string[];
   summary: string;
   checkedAt: string;
+  /** ผลสแกนชุดอักษรของข้อความทั้งหมด (ไทย/อังกฤษ/จีน = ปกติ) — มีค่าเมื่อพบภาษาอื่น */
+  languageAlert?: LanguageAlert | null;
+  /** ภาษาอื่นที่ใช้อักษรละติน ซึ่ง AI สงสัยว่ามี (เช่น เวียดนาม อินโดนีเซีย) */
+  otherLanguages?: string[];
 }
 
 interface ScreeningCacheEntry {
@@ -133,6 +138,13 @@ function parseAiScreening(rawText: string): AiScreeningResult {
         ? parsed.summary.trim()
         : "AI ตรวจกรองเบื้องต้นเสร็จสิ้น กรุณาให้แอดมินตัดสินใจขั้นสุดท้าย",
     checkedAt: new Date().toISOString(),
+    otherLanguages: Array.isArray(parsed.otherLanguages)
+      ? parsed.otherLanguages
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim().slice(0, 80))
+          .filter(Boolean)
+          .slice(0, 5)
+      : [],
   };
 }
 
@@ -223,9 +235,10 @@ async function callGeminiModel(params: {
   };
 }
 
-async function runAutoAiScreening(params: {
+async function runAiScreeningCore(params: {
   cacheKey: string;
   contentDescription: string;
+  languagePreScan: string;
 }): Promise<AiScreeningResult> {
   const now = Date.now();
   const cached = screeningCache.get(params.cacheKey);
@@ -254,13 +267,21 @@ async function runAutoAiScreening(params: {
 
   const prompt = [
     "คุณเป็นผู้ช่วยคัดกรองเบื้องต้นให้แอดมินแพลตฟอร์มนิยาย (ทำหน้าที่แจ้งเตือนและชี้จุดควรระวัง ไม่ใช่ผู้ตัดสินทางกฎหมายขั้นสุดท้าย)",
-    "จงประเมินความเสี่ยง 2 ด้านหลัก:",
-    "1. copyrightSummary: แนวโน้มการคัดลอก/ละเมิดลิขสิทธิ์ เช่น คำพูด โครงเรื่อง ฉากสำคัญ หรือชื่อตัวละคร/สถานที่เฉพาะที่คล้ายผลงานที่มีอยู่ผิดปกติ",
-    "2. legalRiskSummary: คำสุ่มเสี่ยง หมิ่นประมาท การพาดพิงบุคคล/องค์กร/เหตุการณ์จริง หรือเนื้อหาที่อาจมีผลทางกฎหมาย/นโยบายแพลตฟอร์ม",
+    "อ่านเนื้อหาให้ครบทุกส่วนที่ได้รับ แล้วประเมินตามหัวข้อต่อไปนี้ โดยอ้างอิงข้อความจริงในเนื้อหา อย่าเดา:",
+    "1. copyrightSummary: แนวโน้มการคัดลอก/ละเมิดลิขสิทธิ์ เช่น คำพูด โครงเรื่อง ฉากสำคัญ หรือชื่อตัวละคร/สถานที่เฉพาะที่คล้ายผลงานที่มีอยู่ผิดปกติ รวมถึงเนื้อหาที่ดูเหมือนแปลหรือลอกมาตรงๆ",
+    "2. legalRiskSummary: คำสุ่มเสี่ยง หมิ่นประมาท การพาดพิงบุคคล/องค์กร/เหตุการณ์จริง ความรุนแรงหรือเนื้อหาทางเพศที่เกินระดับ (โดยเฉพาะที่เกี่ยวกับผู้เยาว์), คำพูดสร้างความเกลียดชัง, วิธีการทำร้ายตัวเองหรือผู้อื่น, ข้อมูลส่วนบุคคลจริง, หรือเนื้อหาที่ขัดนโยบายแพลตฟอร์ม",
+    "3. otherLanguages: ภาษาที่อนุญาตมีเพียง ไทย, อังกฤษ และจีน เท่านั้น ให้ตรวจหาภาษาอื่นที่ไม่ใช่ 3 ภาษานี้ โดยเฉพาะภาษาที่ใช้อักษรละติน (เช่น เวียดนาม อินโดนีเซีย มาเลย์ สเปน ฝรั่งเศส เยอรมัน หรือไทยเขียนด้วยอักษรโรมัน) ซึ่งตรวจด้วยชุดอักษรไม่ได้ ใส่เป็นรายการข้อความสั้นๆ เช่น \"อินโดนีเซีย: 'saya tidak tahu'\" ถ้าไม่พบให้ส่ง []",
+    "   ชื่อเฉพาะ คำยืม หรือคำศัพท์ภาษาต่างประเทศเพียง 1-2 คำที่ใช้ตามบริบทนิยาย ไม่ต้องนับเป็นปัญหา ให้รายงานเฉพาะที่เป็นประโยค/วลี/ย่อหน้า หรือที่มีปริมาณมากผิดปกติ",
+    "4. ข้อสังเกตอื่นที่แอดมินควรรู้ ใส่ใน flags: โฆษณา/ลิงก์/ID ติดต่อ (LINE, เบอร์โทร), ข้อความซ้ำๆ หรือสแปม, เนื้อหาไม่เกี่ยวกับนิยาย, ข้อความที่อ่านไม่รู้เรื่อง (เช่น แปลด้วยเครื่องผิดเพี้ยนมาก)",
+    "",
+    "ผลสแกนชุดอักษรอัตโนมัติ (ระบบสแกนข้อความทั้งหมดแล้ว ไม่ต้องตรวจซ้ำในส่วนนี้ แต่ให้นำไปประกอบการสรุป):",
+    params.languagePreScan,
+    "",
     "กำหนด riskLevel เป็น 'low' (ไม่พบจุดสุ่มเสี่ยงเด่นชัด), 'medium' (มีจุดควรระวัง/ตรวจสอบเพิ่มเติม), หรือ 'high' (สุ่มเสี่ยงสูงด้านลิขสิทธิ์หรือกฎหมาย)",
     "กำหนด statusLabel ให้สั้นกระชับเหมาะสม (เช่น 'ผ่านการกรองเบื้องต้น' เมื่อ riskLevel เป็น 'low' หรือระบุระดับความเสี่ยงที่ควรระวังเมื่อเป็น 'medium'/'high')",
+    "flags: รายการจุดสังเกตแต่ละข้อให้สั้น (ไม่เกิน ~120 ตัวอักษร) พร้อมยกข้อความตัวอย่างสั้นๆ จากเนื้อหาประกอบเมื่อทำได้ สูงสุด 8 ข้อ เรียงจากสำคัญที่สุดก่อน",
     "ตอบเป็น JSON เท่านั้น ตามโครงสร้างนี้:",
-    '{"riskLevel":"low|medium|high","statusLabel":"...","copyrightSummary":"...","legalRiskSummary":"...","flags":["..."],"summary":"..."}',
+    '{"riskLevel":"low|medium|high","statusLabel":"...","copyrightSummary":"...","legalRiskSummary":"...","otherLanguages":["..."],"flags":["..."],"summary":"..."}',
     "เขียนคำอธิบายทั้งหมดเป็นภาษาไทยที่กระชับ ชัดเจน และนำไปใช้ตรวจต่อได้จริง",
     "",
     params.contentDescription,
@@ -331,6 +352,83 @@ async function runAutoAiScreening(params: {
   } catch {
     return buildFallbackScreening("ไม่สามารถแปลงรูปแบบผลลัพธ์จาก AI ได้");
   }
+}
+
+/** ตัดเนื้อหายาวให้เหลือ ต้น+กลาง+ท้าย แทนการตัดเฉพาะท้าย เพื่อให้ AI เห็นภาพรวมทั้งตอน */
+function excerptForReview(text: string, max = 30000): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.4);
+  const tail = Math.floor(max * 0.4);
+  const middle = max - head - tail;
+  const midStart = Math.floor((text.length - middle) / 2);
+  return [
+    text.slice(0, head),
+    `\n[... ข้ามเนื้อหาบางส่วน (ทั้งหมด ${text.length.toLocaleString("en-US")} ตัวอักษร ส่งให้ตรวจเป็นช่วงต้น/กลาง/ท้าย) ...]\n`,
+    text.slice(midStart, midStart + middle),
+    `\n[... ข้ามเนื้อหาบางส่วน ...]\n`,
+    text.slice(text.length - tail),
+  ].join("");
+}
+
+function describeLanguageScan(alert: LanguageAlert): string {
+  if (!alert.hasForeign) {
+    return `ไม่พบอักษรนอกเหนือไทย/อังกฤษ/จีน (สแกน ${alert.scannedLetters.toLocaleString("en-US")} ตัวอักษร)`;
+  }
+  return alert.items
+    .map(
+      (item) =>
+        `- ${item.label}: ${item.count} ตัวอักษร (${item.percent}%)${
+          item.samples.length ? ` ตัวอย่าง: ${item.samples.join(" | ")}` : ""
+        }`
+    )
+    .join("\n");
+}
+
+/** รวมผลสแกนภาษาเข้ากับผลจาก AI (ใช้ได้ทั้งผลปกติ ผลจากแคช และผลสำรองเมื่อ AI ขัดข้อง) */
+function mergeLanguageAlert(
+  base: AiScreeningResult,
+  alert: LanguageAlert
+): AiScreeningResult {
+  const aiLanguages = base.otherLanguages ?? [];
+  if (!alert.hasForeign && aiLanguages.length === 0) {
+    return { ...base, languageAlert: null };
+  }
+
+  const languageFlags: string[] = [];
+  if (alert.hasForeign) languageFlags.push(alert.headline);
+  if (aiLanguages.length > 0) {
+    languageFlags.push(
+      `AI สงสัยว่ามีภาษาอื่นที่ใช้อักษรละติน: ${aiLanguages.join(" / ")}`
+    );
+  }
+
+  const riskLevel: AiRiskLevel = base.riskLevel === "low" ? "medium" : base.riskLevel;
+  const languageLabel = alert.hasForeign
+    ? "พบภาษาอื่น — ตรวจก่อนอนุมัติ"
+    : "AI สงสัยว่ามีภาษาอื่น — ตรวจก่อนอนุมัติ";
+
+  return {
+    ...base,
+    riskLevel,
+    statusLabel: base.riskLevel === "low" ? languageLabel : base.statusLabel,
+    flags: [...languageFlags, ...base.flags].slice(0, 10),
+    languageAlert: alert.hasForeign ? alert : null,
+  };
+}
+
+async function runAutoAiScreening(params: {
+  cacheKey: string;
+  contentDescription: string;
+  /** ข้อความที่ผู้ใช้เขียนทั้งหมด (ไม่ตัด) ใช้สแกนภาษา */
+  scanText: string;
+}): Promise<AiScreeningResult> {
+  const languageAlert = scanLanguages(params.scanText);
+  const result = await runAiScreeningCore({
+    cacheKey: params.cacheKey,
+    contentDescription: params.contentDescription,
+    languagePreScan: describeLanguageScan(languageAlert),
+  });
+  return mergeLanguageAlert(result, languageAlert);
 }
 
 async function mapWithConcurrency<T, R>(
@@ -560,63 +658,96 @@ export async function GET(request: NextRequest) {
     uiKey: string;
     cacheKey: string;
     contentDescription: string;
+    scanText: string;
   };
 
   const pendingTasks: AutoScreenTask[] = [];
 
+  const addTask = (
+    uiKey: string,
+    header: string[],
+    bodyLabel: string,
+    bodyText: string,
+    scanParts: Array<string | null | undefined>
+  ) => {
+    const scanText = scanParts.filter(Boolean).join("\n");
+    const contentDescription = [
+      ...header,
+      `${bodyLabel}\n${excerptForReview(bodyText)}`,
+    ].join("\n");
+    pendingTasks.push({
+      uiKey,
+      cacheKey: `${uiKey}:${digestText(contentDescription + scanText)}`,
+      contentDescription,
+      scanText,
+    });
+  };
+
   for (const novel of normalizedNovels) {
     if (novel.approval_status !== "pending") continue;
-    const bodyText = [
-      "ประเภท: ข้อมูลผลงานนิยาย (ชื่อเรื่องและเรื่องย่อ)",
-      `ชื่อเรื่อง: ${novel.title}`,
-      `ผู้เขียน/นามปากกา: ${novel.author || novel.providers?.name || "-"}`,
-      `ป้าย 18+: ${novel.is_nsfw ? "ใช่" : "ไม่ใช่"}`,
-      `เรื่องย่อ:\n${(novel.synopsis || "(ไม่มีเรื่องย่อ)").slice(0, 8000)}`,
-    ].join("\n");
-
-    pendingTasks.push({
-      uiKey: `novel:${novel.id}`,
-      cacheKey: `novel:${novel.id}:${digestText(bodyText)}`,
-      contentDescription: bodyText,
-    });
+    addTask(
+      `novel:${novel.id}`,
+      [
+        "ประเภท: ข้อมูลผลงานนิยาย (ชื่อเรื่องและเรื่องย่อ)",
+        `ชื่อเรื่อง: ${novel.title}`,
+        `ผู้เขียน/นามปากกา: ${novel.author || novel.providers?.name || "-"}`,
+        `ป้าย 18+: ${novel.is_nsfw ? "ใช่" : "ไม่ใช่"}`,
+      ],
+      "เรื่องย่อ:",
+      novel.synopsis || "(ไม่มีเรื่องย่อ)",
+      [novel.title, novel.author, novel.synopsis]
+    );
   }
 
   for (const chapter of normalizedChapters) {
     if (chapter.approval_status !== "pending") continue;
     const rawChapter = chapter as { content?: string | null };
-    const bodyText = [
-      "ประเภท: เนื้อหาตอนนิยาย",
-      `ชื่อเรื่อง: ${chapter.novels?.title || "-"}`,
-      `ตอนที่: ${chapter.chapter_number}`,
-      `ชื่อตอน: ${chapter.title || "-"}`,
-      `เนื้อหา:\n${(rawChapter.content || "").slice(0, 18000)}`,
-    ].join("\n");
-
-    pendingTasks.push({
-      uiKey: `chapter:${chapter.id}`,
-      cacheKey: `chapter:${chapter.id}:${digestText(bodyText)}`,
-      contentDescription: bodyText,
-    });
+    addTask(
+      `chapter:${chapter.id}`,
+      [
+        "ประเภท: เนื้อหาตอนนิยาย",
+        `ชื่อเรื่อง: ${chapter.novels?.title || "-"}`,
+        `ตอนที่: ${chapter.chapter_number}`,
+        `ชื่อตอน: ${chapter.title || "-"}`,
+      ],
+      "เนื้อหา:",
+      rawChapter.content || "",
+      [chapter.title, rawChapter.content]
+    );
   }
 
   for (const ticket of normalizedTickets) {
     if (ticket.type !== "general" || ticket.status !== "pending") continue;
     const parsedRequest = parseTicketRequestDetails(ticket.details);
-    if (parsedRequest?.kind !== "manage_chapter") continue;
 
-    const bodyText = [
-      `ประเภท: คำขอ${parsedRequest.operation === "add" ? "เพิ่มตอน" : "แก้ไขตอน"}`,
-      `ชื่อเรื่อง: ${parsedRequest.novelTitle}`,
-      `ตอนที่: ${parsedRequest.chapterNumber}`,
-      `ชื่อตอน: ${parsedRequest.chapterTitle || "-"}`,
-      `เนื้อหา:\n${parsedRequest.content.slice(0, 18000)}`,
-    ].join("\n");
-
-    pendingTasks.push({
-      uiKey: `ticket:${ticket.id}`,
-      cacheKey: `ticket:${ticket.id}:${digestText(bodyText)}`,
-      contentDescription: bodyText,
-    });
+    if (parsedRequest?.kind === "manage_chapter") {
+      addTask(
+        `ticket:${ticket.id}`,
+        [
+          `ประเภท: คำขอ${parsedRequest.operation === "add" ? "เพิ่มตอน" : "แก้ไขตอน"}`,
+          `ชื่อเรื่อง: ${parsedRequest.novelTitle}`,
+          `ตอนที่: ${parsedRequest.chapterNumber}`,
+          `ชื่อตอน: ${parsedRequest.chapterTitle || "-"}`,
+        ],
+        "เนื้อหา:",
+        parsedRequest.content,
+        [parsedRequest.chapterTitle, parsedRequest.content]
+      );
+    } else if (parsedRequest?.kind === "edit_novel") {
+      // คำขอแก้ไขข้อมูลนิยาย (ชื่อเรื่อง/ผู้แต่ง/เรื่องย่อใหม่) ก็ต้องกรองเช่นกัน
+      addTask(
+        `ticket:${ticket.id}`,
+        [
+          "ประเภท: คำขอแก้ไขข้อมูลนิยาย (ข้อมูลใหม่ที่ผู้เขียนขอเปลี่ยน)",
+          `ชื่อเรื่องเดิม: ${parsedRequest.novelTitle}`,
+          `ชื่อเรื่องใหม่: ${parsedRequest.title}`,
+          `ผู้แต่งใหม่: ${parsedRequest.author || "-"}`,
+        ],
+        "เรื่องย่อใหม่:",
+        parsedRequest.synopsis || "(ไม่ได้ขอแก้เรื่องย่อ)",
+        [parsedRequest.title, parsedRequest.author, parsedRequest.synopsis]
+      );
+    }
   }
 
   const screenings: Record<string, AiScreeningResult> = {};
@@ -629,6 +760,7 @@ export async function GET(request: NextRequest) {
         result: await runAutoAiScreening({
           cacheKey: task.cacheKey,
           contentDescription: task.contentDescription,
+          scanText: task.scanText,
         }),
       })
     );
