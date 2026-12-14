@@ -7,6 +7,7 @@ import {
   ticketRequestLabelFromTitle,
 } from "@/lib/ticketRequests";
 import { scanLanguages, type LanguageAlert } from "@/lib/languageScan";
+import { scanProfanity, type ProfanityAlert } from "@/lib/profanity";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
 type AiRiskLevel = "low" | "medium" | "high";
@@ -19,8 +20,10 @@ interface AiScreeningResult {
   flags: string[];
   summary: string;
   checkedAt: string;
-  /** ผลสแกนชุดอักษรของข้อความทั้งหมด (ไทย/อังกฤษ/จีน = ปกติ) — มีค่าเมื่อพบภาษาอื่น */
+  /** ผลสแกนชุดอักษรของข้อความทั้งหมด (ภาษาที่อนุญาต: ไทย/อังกฤษ — จีนถูกแจ้งเตือนด้วย) — มีค่าเมื่อพบภาษาอื่น */
   languageAlert?: LanguageAlert | null;
+  /** ผลสแกนคำหยาบ (ไทย/อังกฤษ/จีน) — มีค่าเมื่อพบคำหยาบ */
+  profanityAlert?: ProfanityAlert | null;
   /** ภาษาอื่นที่ใช้อักษรละติน ซึ่ง AI สงสัยว่ามี (เช่น เวียดนาม อินโดนีเซีย) */
   otherLanguages?: string[];
 }
@@ -270,7 +273,7 @@ async function runAiScreeningCore(params: {
     "อ่านเนื้อหาให้ครบทุกส่วนที่ได้รับ แล้วประเมินตามหัวข้อต่อไปนี้ โดยอ้างอิงข้อความจริงในเนื้อหา อย่าเดา:",
     "1. copyrightSummary: แนวโน้มการคัดลอก/ละเมิดลิขสิทธิ์ เช่น คำพูด โครงเรื่อง ฉากสำคัญ หรือชื่อตัวละคร/สถานที่เฉพาะที่คล้ายผลงานที่มีอยู่ผิดปกติ รวมถึงเนื้อหาที่ดูเหมือนแปลหรือลอกมาตรงๆ",
     "2. legalRiskSummary: คำสุ่มเสี่ยง หมิ่นประมาท การพาดพิงบุคคล/องค์กร/เหตุการณ์จริง ความรุนแรงหรือเนื้อหาทางเพศที่เกินระดับ (โดยเฉพาะที่เกี่ยวกับผู้เยาว์), คำพูดสร้างความเกลียดชัง, วิธีการทำร้ายตัวเองหรือผู้อื่น, ข้อมูลส่วนบุคคลจริง, หรือเนื้อหาที่ขัดนโยบายแพลตฟอร์ม",
-    "3. otherLanguages: ภาษาที่อนุญาตมีเพียง ไทย, อังกฤษ และจีน เท่านั้น ให้ตรวจหาภาษาอื่นที่ไม่ใช่ 3 ภาษานี้ โดยเฉพาะภาษาที่ใช้อักษรละติน (เช่น เวียดนาม อินโดนีเซีย มาเลย์ สเปน ฝรั่งเศส เยอรมัน หรือไทยเขียนด้วยอักษรโรมัน) ซึ่งตรวจด้วยชุดอักษรไม่ได้ ใส่เป็นรายการข้อความสั้นๆ เช่น \"อินโดนีเซีย: 'saya tidak tahu'\" ถ้าไม่พบให้ส่ง []",
+    "3. otherLanguages: ภาษาที่อนุญาตมีเพียง ไทย และอังกฤษ เท่านั้น (ภาษาจีนระบบสแกนอักษรให้แล้ว) ให้ตรวจหาภาษาอื่นที่ไม่ใช่ 2 ภาษานี้ โดยเฉพาะภาษาที่ใช้อักษรละติน (เช่น เวียดนาม อินโดนีเซีย มาเลย์ สเปน ฝรั่งเศส เยอรมัน หรือไทยเขียนด้วยอักษรโรมัน) ซึ่งตรวจด้วยชุดอักษรไม่ได้ ใส่เป็นรายการข้อความสั้นๆ เช่น \"อินโดนีเซีย: 'saya tidak tahu'\" ถ้าไม่พบให้ส่ง []",
     "   ชื่อเฉพาะ คำยืม หรือคำศัพท์ภาษาต่างประเทศเพียง 1-2 คำที่ใช้ตามบริบทนิยาย ไม่ต้องนับเป็นปัญหา ให้รายงานเฉพาะที่เป็นประโยค/วลี/ย่อหน้า หรือที่มีปริมาณมากผิดปกติ",
     "4. ข้อสังเกตอื่นที่แอดมินควรรู้ ใส่ใน flags: โฆษณา/ลิงก์/ID ติดต่อ (LINE, เบอร์โทร), ข้อความซ้ำๆ หรือสแปม, เนื้อหาไม่เกี่ยวกับนิยาย, ข้อความที่อ่านไม่รู้เรื่อง (เช่น แปลด้วยเครื่องผิดเพี้ยนมาก)",
     "",
@@ -372,7 +375,7 @@ function excerptForReview(text: string, max = 30000): string {
 
 function describeLanguageScan(alert: LanguageAlert): string {
   if (!alert.hasForeign) {
-    return `ไม่พบอักษรนอกเหนือไทย/อังกฤษ/จีน (สแกน ${alert.scannedLetters.toLocaleString("en-US")} ตัวอักษร)`;
+    return `ไม่พบอักษรนอกเหนือไทย/อังกฤษ (สแกน ${alert.scannedLetters.toLocaleString("en-US")} ตัวอักษร)`;
   }
   return alert.items
     .map(
@@ -423,12 +426,25 @@ async function runAutoAiScreening(params: {
   scanText: string;
 }): Promise<AiScreeningResult> {
   const languageAlert = scanLanguages(params.scanText);
+  const profanityAlert = scanProfanity(params.scanText);
+  const languagePreScan = [
+    describeLanguageScan(languageAlert),
+    profanityAlert.hasProfanity
+      ? `ผลสแกนคำหยาบอัตโนมัติ: ${profanityAlert.headline}`
+      : "ผลสแกนคำหยาบอัตโนมัติ: ไม่พบคำหยาบจากรายการที่ระบบรู้จัก",
+  ].join("\n");
   const result = await runAiScreeningCore({
     cacheKey: params.cacheKey,
     contentDescription: params.contentDescription,
-    languagePreScan: describeLanguageScan(languageAlert),
+    languagePreScan,
   });
-  return mergeLanguageAlert(result, languageAlert);
+  const merged = mergeLanguageAlert(result, languageAlert);
+  if (!profanityAlert.hasProfanity) return { ...merged, profanityAlert: null };
+  return {
+    ...merged,
+    profanityAlert,
+    flags: [profanityAlert.headline, ...merged.flags].slice(0, 10),
+  };
 }
 
 async function mapWithConcurrency<T, R>(

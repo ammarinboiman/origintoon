@@ -29,7 +29,7 @@ import {
   ticketRequestLabelFromTitle,
   type TicketRequest,
 } from "@/lib/ticketRequests";
-import { splitForeignSegments } from "@/lib/languageScan";
+import FlaggedText from "@/components/FlaggedText";
 
 type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -44,7 +44,15 @@ interface AiScreeningResult {
   summary: string;
   checkedAt: string;
   languageAlert?: LanguageAlert | null;
+  profanityAlert?: ProfanityAlert | null;
   otherLanguages?: string[];
+}
+
+interface ProfanityAlert {
+  hasProfanity: boolean;
+  count: number;
+  items: { word: string; count: number }[];
+  headline: string;
 }
 
 interface LanguageAlertItem {
@@ -178,24 +186,8 @@ interface RequestPreviewState {
 }
 
 function HighlightedText({ text }: { text: string }) {
-  const segments = splitForeignSegments(text);
-  return (
-    <>
-      {segments.map((segment, index) =>
-        segment.foreign ? (
-          <mark
-            key={index}
-            className="rounded bg-orange-500/30 px-0.5 text-orange-100 underline decoration-orange-400"
-            title="ตัวอักษรนอกเหนือไทย/อังกฤษ/จีน"
-          >
-            {segment.text}
-          </mark>
-        ) : (
-          <React.Fragment key={index}>{segment.text}</React.Fragment>
-        )
-      )}
-    </>
-  );
+  // ส้ม = ต่างภาษา (รวมจีน), แดง = คำหยาบ
+  return <FlaggedText text={text} />;
 }
 
 function RequestPreviewButtons({
@@ -265,6 +257,9 @@ function RequestPreviewModal({
   const languageAlert = screening?.languageAlert?.hasForeign
     ? screening.languageAlert
     : null;
+  const profanityAlert = screening?.profanityAlert?.hasProfanity
+    ? screening.profanityAlert
+    : null;
 
   const diffRow = (label: string, before: string, after: string) => {
     const changed = before.trim() !== after.trim();
@@ -330,7 +325,16 @@ function RequestPreviewModal({
           <div className="rounded-lg border border-orange-500 bg-orange-950/70 p-3 text-xs text-orange-100 space-y-1">
             <p className="font-bold">⚠ {languageAlert.headline}</p>
             <p className="text-orange-200/80">
-              ส่วนที่เป็นภาษาอื่นถูกไฮไลต์สีส้มในเนื้อหาด้านล่าง
+              ส่วนที่เป็นภาษาอื่น (รวมภาษาจีน) ถูกไฮไลต์สีส้มในเนื้อหาด้านล่าง
+            </p>
+          </div>
+        )}
+
+        {profanityAlert && (
+          <div className="rounded-lg border border-red-500 bg-red-950/70 p-3 text-xs text-red-100 space-y-1">
+            <p className="font-bold">⚠ {profanityAlert.headline}</p>
+            <p className="text-red-200/80">
+              คำหยาบถูกไฮไลต์สีแดงในเนื้อหาด้านล่าง
             </p>
           </div>
         )}
@@ -482,6 +486,17 @@ function AiStatusBadgeAndButton({
 
   return (
     <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      {screening.profanityAlert?.hasProfanity && (
+        <button
+          type="button"
+          onClick={() => onOpenReview({ itemTitle, screening })}
+          title="คลิกเพื่อดูคำหยาบที่พบ"
+          className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded border border-red-500 bg-red-950/90 text-[11px] font-bold text-red-200 hover:bg-red-900 transition cursor-pointer text-left"
+        >
+          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+          <span className="break-words">⚠ {screening.profanityAlert.headline}</span>
+        </button>
+      )}
       {languageChipText && (
         <button
           type="button"
@@ -830,6 +845,10 @@ export default function AdminDashboardPage() {
       item.languageAlert?.hasForeign || (item.otherLanguages?.length ?? 0) > 0
   ).length;
 
+  const profanityAlertCount = Object.values(
+    screeningsByKey as Record<string, AiScreeningResult>
+  ).filter((item) => item.profanityAlert?.hasProfanity).length;
+
   const pendingNovelsCount = novels.filter(
     (n) => n.approval_status === "pending"
   ).length;
@@ -919,8 +938,21 @@ export default function AdminDashboardPage() {
           >
             <Languages className="w-4 h-4 mt-0.5 shrink-0" />
             <span>
-              มี <b>{languageAlertCount}</b> รายการที่รอตรวจและพบภาษานอกเหนือไทย/อังกฤษ/จีน
+              มี <b>{languageAlertCount}</b> รายการที่รอตรวจและพบภาษานอกเหนือไทย/อังกฤษ (รวมภาษาจีน)
               — ดูป้ายสีส้ม “⚠ พบภาษาอื่น” ในแต่ละรายการก่อนอนุมัติ
+            </span>
+          </div>
+        )}
+
+        {profanityAlertCount > 0 && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-500 bg-red-950/60 px-4 py-3 text-sm text-red-100 flex items-start gap-2"
+          >
+            <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>
+              มี <b>{profanityAlertCount}</b> รายการที่รอตรวจและพบคำหยาบ
+              — ดูป้ายสีแดง “⚠ พบคำหยาบ” ในแต่ละรายการก่อนอนุมัติ
             </span>
           </div>
         )}
@@ -1752,7 +1784,7 @@ export default function AdminDashboardPage() {
               (reviewModal.screening.otherLanguages?.length ?? 0) > 0) && (
               <div className="rounded-lg border border-orange-500 bg-orange-950/60 p-3 space-y-2">
                 <p className="text-xs font-bold text-orange-200">
-                  ⚠ ตรวจพบภาษาอื่น (ภาษาที่อนุญาต: ไทย, อังกฤษ, จีน)
+                  ⚠ ตรวจพบภาษาอื่น (ภาษาที่อนุญาต: ไทย, อังกฤษ)
                 </p>
                 {reviewModal.screening.languageAlert?.items.map((item) => (
                   <div
@@ -1776,6 +1808,24 @@ export default function AdminDashboardPage() {
                     {reviewModal.screening.otherLanguages?.join(" / ")}
                   </p>
                 )}
+              </div>
+            )}
+
+            {reviewModal.screening.profanityAlert?.hasProfanity && (
+              <div className="rounded-lg border border-red-500 bg-red-950/60 p-3 space-y-2">
+                <p className="text-xs font-bold text-red-200">
+                  ⚠ {reviewModal.screening.profanityAlert.headline}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {reviewModal.screening.profanityAlert.items.map((item) => (
+                    <span
+                      key={item.word}
+                      className="rounded-md bg-[#0f172a]/80 border border-red-800/60 px-2.5 py-1 text-xs text-red-50"
+                    >
+                      {item.word} ×{item.count}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 

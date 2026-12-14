@@ -23,6 +23,7 @@ import { STATUS_LABEL, type NovelStatus } from "@/types/novel";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ExpandableSynopsis from "@/components/ExpandableSynopsis";
+import FlaggedText from "@/components/FlaggedText";
 
 interface NovelDetail {
   id: string;
@@ -374,7 +375,7 @@ function NovelDetailContent() {
           <div className="flex min-w-0 flex-1 flex-col justify-center">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <h1 className="min-w-0 text-xl font-extrabold leading-tight text-white sm:text-2xl lg:text-3xl">
-                {novel.title}
+                {isAdminPreview ? <FlaggedText text={novel.title} /> : novel.title}
               </h1>
               <div className="flex flex-wrap items-center gap-2">
                 <span
@@ -461,6 +462,7 @@ function NovelDetailContent() {
               </h2>
               <ExpandableSynopsis
                 text={novel.synopsis?.trim() || "ยังไม่มีเรื่องย่อ"}
+                highlightFlagged={isAdminPreview}
                 className="text-sm leading-7 text-gray-300"
               />
             </div>

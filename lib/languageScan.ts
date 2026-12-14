@@ -1,10 +1,12 @@
 /**
  * สแกนภาษา/ชุดอักษรในข้อความ เพื่อแจ้งแอดมิน "ก่อน" อนุมัติ
- * ภาษาที่อนุญาต: ไทย, อังกฤษ (อักษรละติน), จีน (Han)
+ * ภาษาที่อนุญาต: ไทย, อังกฤษ (อักษรละติน) — ภาษาจีน (Han) ถูกแจ้งเตือนด้วย
  * ตรวจจากชุดอักษร Unicode ของข้อความทั้งหมด (ไม่ตัดความยาว) จึงไม่ขึ้นกับ AI
  * ข้อจำกัด: ภาษาที่ใช้อักษรละติน (อินโดนีเซีย/สเปน ฯลฯ) แยกจากอังกฤษด้วยชุดอักษรไม่ได้
  *          ระบบจึงตรวจเฉพาะที่มีตัวอักษรเฉพาะ (เช่น เวียดนาม, é ñ ü ß) และให้ AI ช่วยตรวจส่วนที่เหลือ
  */
+
+import { findProfanity } from "@/lib/profanity";
 
 export interface LanguageAlertItem {
   code: string;
@@ -43,6 +45,7 @@ function rule(code: string, label: string, script: string): ScriptRule {
 }
 
 const FOREIGN_RULES: ScriptRule[] = [
+  rule("zh", "จีน/คันจิ (อักษรฮั่น)", "Han"),
   rule("ja-kana", "ญี่ปุ่น (ฮิรางานะ/คาตาคานะ)", "Hiragana"),
   rule("ja-kana", "ญี่ปุ่น (ฮิรางานะ/คาตาคานะ)", "Katakana"),
   rule("ko", "เกาหลี (ฮันกึล)", "Hangul"),
@@ -64,7 +67,6 @@ const FOREIGN_RULES: ScriptRule[] = [
 
 const THAI = /\p{Script=Thai}/u;
 const LATIN = /\p{Script=Latin}/u;
-const HAN = /\p{Script=Han}/u;
 const LETTER = /\p{L}/u;
 // อักษรละตินที่ใช้เฉพาะเวียดนาม
 const VIETNAMESE_ONLY = /[ăâđêôơưĂÂĐÊÔƠƯạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴỶỸ]/;
@@ -106,7 +108,7 @@ export function scanLanguages(text: string): LanguageAlert {
     if (!LETTER.test(ch)) continue;
     letters += 1;
 
-    if (THAI.test(ch) || HAN.test(ch)) continue;
+    if (THAI.test(ch)) continue;
 
     if (LATIN.test(ch)) {
       if (VIETNAMESE_ONLY.test(ch)) vietnamese += 1;
@@ -169,7 +171,7 @@ export function scanLanguages(text: string): LanguageAlert {
 
   const hasForeign = items.length > 0;
   const headline = hasForeign
-    ? `พบภาษาอื่นนอกเหนือไทย/อังกฤษ/จีน: ${items
+    ? `พบภาษาอื่นนอกเหนือไทย/อังกฤษ: ${items
         .slice(0, 3)
         .map((item) => `${item.label.split(" (")[0]} ${item.count.toLocaleString("en-US")} ตัวอักษร`)
         .join(", ")}${items.length > 3 ? " และอื่นๆ" : ""}`
@@ -178,27 +180,76 @@ export function scanLanguages(text: string): LanguageAlert {
   return { hasForeign, items, scannedLetters: letters, headline };
 }
 
+export type SegmentKind = "normal" | "foreign" | "profanity";
+
 export interface TextSegment {
   text: string;
+  /** true เมื่อเป็นอักษรต่างภาษา (รวมจีน) — คงไว้เพื่อโค้ดเดิม */
   foreign: boolean;
+  kind: SegmentKind;
 }
 
+// อักษรที่ไม่ใช่ไทย/ละติน (รวมจีน/Han) = ต่างภาษา
 const FOREIGN_RUN =
-  /(?:(?!\p{Script=Thai}|\p{Script=Latin}|\p{Script=Han})[\p{L}\p{M}])+/gu;
+  /(?:(?!\p{Script=Thai}|\p{Script=Latin})[\p{L}\p{M}])+/gu;
 
-/** แบ่งข้อความเป็นช่วงปกติ/ช่วงที่เป็นอักษรต่างภาษา เพื่อไฮไลต์ในหน้า Preview ของแอดมิน */
-export function splitForeignSegments(text: string, maxSegments = 2000): TextSegment[] {
-  const segments: TextSegment[] = [];
-  let last = 0;
-  let foundCount = 0;
+// คำอักษรละตินที่มีตัวอักษรเฉพาะเวียดนาม หรือมีเครื่องหมายกำกับเสียง
+const LATIN_WORD = /[\p{Script=Latin}'’\-]+/gu;
+
+function markRange(marks: Uint8Array, start: number, end: number, value: number) {
+  for (let i = start; i < end && i < marks.length; i += 1) {
+    if (value > marks[i]) marks[i] = value;
+  }
+}
+
+/**
+ * แบ่งข้อความเป็นช่วงปกติ / ต่างภาษา (ส้ม) / คำหยาบ (แดง) เพื่อไฮไลต์ในหน้า Preview ของแอดมิน
+ * ลำดับความสำคัญเมื่อซ้อนกัน: คำหยาบ > ต่างภาษา
+ */
+export function splitFlaggedSegments(text: string, maxSegments = 4000): TextSegment[] {
+  if (!text) return [];
+
+  // 0 = ปกติ, 1 = ต่างภาษา, 2 = คำหยาบ
+  const marks = new Uint8Array(text.length);
+
   for (const match of text.matchAll(FOREIGN_RUN)) {
     const index = match.index ?? 0;
-    if (foundCount >= maxSegments) break;
-    if (index > last) segments.push({ text: text.slice(last, index), foreign: false });
-    segments.push({ text: match[0], foreign: true });
-    last = index + match[0].length;
-    foundCount += 1;
+    markRange(marks, index, index + match[0].length, 1);
   }
-  if (last < text.length) segments.push({ text: text.slice(last), foreign: false });
+
+  // ภาษาละตินอื่น: เวียดนามไฮไลต์เสมอ, สเปน/ฝรั่งเศส/เยอรมัน ฯลฯ ไฮไลต์เมื่อพบมากพอ (ตรงกับกฎเตือน)
+  let diacriticCount = 0;
+  for (const ch of text) if (LATIN_DIACRITIC.test(ch)) diacriticCount += 1;
+  const highlightDiacritic = diacriticCount >= MIN_LATIN_DIACRITIC_TO_FLAG;
+  for (const match of text.matchAll(LATIN_WORD)) {
+    const word = match[0];
+    const isVietnamese = VIETNAMESE_ONLY.test(word);
+    if (isVietnamese || (highlightDiacritic && LATIN_DIACRITIC.test(word))) {
+      const index = match.index ?? 0;
+      markRange(marks, index, index + word.length, 1);
+    }
+  }
+
+  for (const hit of findProfanity(text)) {
+    markRange(marks, hit.start, hit.end, 2);
+  }
+
+  const kinds: SegmentKind[] = ["normal", "foreign", "profanity"];
+  const segments: TextSegment[] = [];
+  let start = 0;
+  for (let i = 1; i <= text.length; i += 1) {
+    if (i === text.length || marks[i] !== marks[start]) {
+      const kind = kinds[marks[start]];
+      segments.push({ text: text.slice(start, i), foreign: kind === "foreign", kind });
+      start = i;
+      if (segments.length >= maxSegments && i < text.length) {
+        segments.push({ text: text.slice(i), foreign: false, kind: "normal" });
+        break;
+      }
+    }
+  }
   return segments;
 }
+
+/** ชื่อเดิม (เข้ากันได้กับโค้ดเก่า) */
+export const splitForeignSegments = splitFlaggedSegments;

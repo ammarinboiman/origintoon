@@ -20,6 +20,7 @@ import {
   type ChapterStatusType,
 } from "@/lib/readingProgress";
 import ExpandableSynopsis from "@/components/ExpandableSynopsis";
+import FlaggedText from "@/components/FlaggedText";
 import Navbar from "@/components/Navbar";
 
 interface ChapterData {
@@ -831,6 +832,7 @@ function ReadChapterPageContent() {
             {novel.synopsis && (
               <ExpandableSynopsis
                 text={novel.synopsis}
+                highlightFlagged={isAdminPreview}
                 className="mt-3 max-w-2xl text-sm leading-6 text-gray-300"
               />
             )}
@@ -843,7 +845,14 @@ function ReadChapterPageContent() {
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-xl font-bold leading-snug text-white sm:text-2xl">
               ตอนที่ {chapter.chapter_number}
-              {chapter.title ? ` - ${chapter.title}` : ""}
+              {chapter.title ? (
+                <>
+                  {" - "}
+                  {isAdminPreview ? <FlaggedText text={chapter.title} /> : chapter.title}
+                </>
+              ) : (
+                ""
+              )}
             </h2>
             {!isAdminPreview && userId && readStatus === "completed" && (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
@@ -903,7 +912,9 @@ function ReadChapterPageContent() {
                       : ""
                 }`}
               >
-                <p className="whitespace-pre-line break-words">{line}</p>
+                <p className="whitespace-pre-line break-words">
+                  {isAdminPreview ? <FlaggedText text={line} /> : line}
+                </p>
               </div>
             );
           })}

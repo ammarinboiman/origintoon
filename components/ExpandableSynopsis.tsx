@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import FlaggedText from "@/components/FlaggedText";
 
 interface ExpandableSynopsisProps {
   text: string;
   className?: string;
+  /** ไฮไลต์ต่างภาษา/คำหยาบ (ใช้ในโหมดพรีวิวของแอดมิน) */
+  highlightFlagged?: boolean;
 }
 
 export default function ExpandableSynopsis({
   text,
   className = "",
+  highlightFlagged = false,
 }: ExpandableSynopsisProps) {
   const paragraphRef = useRef<HTMLParagraphElement>(null);
   const [expansion, setExpansion] = useState({ text: "", expanded: false });
@@ -49,7 +53,7 @@ export default function ExpandableSynopsis({
           expanded ? "whitespace-pre-line break-words" : "truncate"
         }`}
       >
-        {text}
+        {highlightFlagged ? <FlaggedText text={text} /> : text}
       </p>
       {(needsExpansion || expanded) && (
         <button
