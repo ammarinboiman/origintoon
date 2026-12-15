@@ -73,6 +73,8 @@ interface ProfileTicket {
   admin_note: string | null;
   created_at: string;
   updated_at: string;
+  changes_requested_at?: string | null;
+  changes_requested_note?: string | null;
 }
 
 type ProfileTicketTab = "tickets" | "novels" | "bookmarks";
@@ -155,6 +157,18 @@ function getTicketRequest(ticket: ProfileTicket): TicketRequest | null {
   return ticket.type === "general"
     ? parseTicketRequestDetails(ticket.details)
     : null;
+}
+
+/** Ticket ที่แอดมินขอให้แก้ไข (ยัง pending) → ลิงก์ไปหน้าแก้ไขเพื่อส่งฉบับใหม่เข้า Ticket เดิม */
+function getTicketRevisionHref(ticket: ProfileTicket): string | null {
+  if (ticket.status !== "pending" || !ticket.changes_requested_at) return null;
+  const request = getTicketRequest(ticket);
+  if (!request) return null;
+  const novelPath = `/Novels/${encodeURIComponent(request.novelId)}`;
+  const query = `?ticket=${encodeURIComponent(ticket.id)}`;
+  if (request.kind === "edit_novel") return `${novelPath}/Edit${query}`;
+  if (request.kind === "manage_chapter") return `${novelPath}/Manage${query}`;
+  return null;
 }
 
 function ProfilePageContent({
@@ -459,7 +473,7 @@ function ProfilePageContent({
       const { data, error } = await supabase
         .from("tickets")
         .select(
-          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at"
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note"
         )
         .eq("user_id", userId)
         .order("updated_at", { ascending: false });
@@ -748,7 +762,7 @@ function ProfilePageContent({
           status: "pending",
         })
         .select(
-          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at"
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note"
         )
         .single();
 
@@ -782,6 +796,9 @@ function ProfilePageContent({
 
   const selectedTicketRequest = selectedTicket
     ? getTicketRequest(selectedTicket)
+    : null;
+  const selectedTicketRevisionHref = selectedTicket
+    ? getTicketRevisionHref(selectedTicket)
     : null;
   const selectedTicketDetailsText = selectedTicket
     ? getTicketDetailsText(selectedTicket)
@@ -1838,7 +1855,15 @@ function ProfilePageContent({
                 </p>
               </div>
 
-              <div className="mt-6 flex justify-end">
+              <div className="mt-6 flex flex-wrap justify-end gap-2">
+                {selectedTicketRevisionHref && (
+                  <Link
+                    href={selectedTicketRevisionHref}
+                    className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-400"
+                  >
+                    แก้ไขและส่งใหม่ (Ticket เดิม)
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedTicket(null)}

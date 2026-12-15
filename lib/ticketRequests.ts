@@ -354,3 +354,70 @@ export async function resubmitChangesRequestedTicket(
   }
   return result?.resubmitted ? "resubmitted" : "none";
 }
+
+export interface ChangesRequestedTicket {
+  id: string;
+  title: string;
+  request: TicketRequest;
+  note: string | null;
+}
+
+/**
+ * โหลด Ticket ที่แอดมินขอให้แก้ไข เพื่อนำเนื้อหาในฉบับที่ถูกตีกลับมาเติมฟอร์ม
+ * (ใช้กับ ?ticket=<id> ในหน้า Edit / Manage) คืน null ถ้าไม่ใช่ Ticket ของผู้ใช้,
+ * ปิดไปแล้ว, ไม่ได้ถูกขอให้แก้ หรือเป็นคนละนิยาย
+ */
+export async function loadChangesRequestedTicket(
+  client: unknown,
+  userId: string,
+  ticketId: string,
+  novelId: string
+): Promise<ChangesRequestedTicket | null> {
+  const { data, error } = await (
+    client as {
+      from: (table: string) => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            eq: (column: string, value: string) => {
+              eq: (column: string, value: string) => {
+                not: (
+                  column: string,
+                  operator: string,
+                  value: null
+                ) => {
+                  maybeSingle: () => PromiseLike<{
+                    data: {
+                      id: string;
+                      title: string;
+                      details: string | null;
+                      changes_requested_note: string | null;
+                      admin_note: string | null;
+                    } | null;
+                    error: { message: string } | null;
+                  }>;
+                };
+              };
+            };
+          };
+        };
+      };
+    }
+  )
+    .from("tickets")
+    .select("id, title, details, changes_requested_note, admin_note")
+    .eq("id", ticketId)
+    .eq("user_id", userId)
+    .eq("status", "pending")
+    .not("changes_requested_at", "is", null)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const request = parseTicketRequestDetails(data.details);
+  if (!request || request.novelId !== novelId) return null;
+  return {
+    id: data.id,
+    title: data.title,
+    request,
+    note: data.changes_requested_note || data.admin_note || null,
+  };
+}

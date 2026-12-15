@@ -8,12 +8,13 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import { supabase } from "@/lib/supabase";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
+  loadChangesRequestedTicket,
   resubmitChangesRequestedTicket,
   type TicketRequest,
 } from "@/lib/ticketRequests";
@@ -28,7 +29,9 @@ const DAILY_CHAPTER_AI_LIMIT = 5;
 function ManageChaptersPageContent() {
   const { id: novelId } = useParams<{ id: string }>();
   const router = useRouter();
+  const ticketId = useSearchParams().get("ticket");
 
+  const [revisionNote, setRevisionNote] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [novelTitle, setNovelTitle] = useState("");
   const [chapters, setChapters] = useState<Chapter[]>([]);
@@ -97,7 +100,9 @@ function ManageChaptersPageContent() {
 
     if (!user) {
       router.replace(
-        `/Login?next=${encodeURIComponent(`/Novels/${novelId}/Manage`)}`
+        `/Login?next=${encodeURIComponent(
+          `/Novels/${novelId}/Manage${ticketId ? `?ticket=${ticketId}` : ""}`
+        )}`
       );
       throw new Error("กรุณาเข้าสู่ระบบเพื่อจัดการตอน");
     }
@@ -152,7 +157,7 @@ function ManageChaptersPageContent() {
       title: novel.title,
       chapters: (data ?? []) as Chapter[],
     };
-  }, [novelId, router]);
+  }, [novelId, router, ticketId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,6 +176,38 @@ function ManageChaptersPageContent() {
           setOperation("add");
           setSelectedChapterId("");
           setChapterNumber(getNextChapterNumber(result.chapters));
+          setRevisionNote(null);
+
+          // มาจาก Ticket ที่แอดมินขอให้แก้ → เติมฟอร์มด้วยฉบับที่ถูกตีกลับ แล้วส่งเข้า Ticket เดิม
+          if (ticketId) {
+            const revision = await loadChangesRequestedTicket(
+              supabase,
+              result.userId,
+              ticketId,
+              novelId
+            );
+            const draft =
+              revision?.request.kind === "manage_chapter"
+                ? revision.request
+                : null;
+            const targetChapter =
+              draft?.operation === "edit"
+                ? result.chapters.find((chapter) => chapter.id === draft.chapterId)
+                : null;
+            if (cancelled) return;
+            if (revision && draft && (draft.operation === "add" || targetChapter)) {
+              setOperation(draft.operation);
+              setSelectedChapterId(targetChapter?.id ?? "");
+              setChapterNumber(String(draft.chapterNumber));
+              setTitle(draft.chapterTitle ?? "");
+              setContent(draft.content);
+              setRevisionNote(revision.note ?? "แอดมินขอให้แก้ไขคำขอนี้");
+            } else {
+              setErrorMessage(
+                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว หรือตอนถูกลบไปแล้ว)"
+              );
+            }
+          }
 
           if (result.accessToken) {
             await refreshChapterQuota(result.accessToken);
@@ -193,7 +230,7 @@ function ManageChaptersPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [getNextChapterNumber, loadChapters, refreshChapterQuota]);
+  }, [getNextChapterNumber, loadChapters, refreshChapterQuota, ticketId, novelId]);
 
   const handleOperationChange = (nextOperation: ChapterRequestOperation) => {
     setOperation(nextOperation);
@@ -424,6 +461,8 @@ function ManageChaptersPageContent() {
         setTitle("");
         setContent("");
         setChapterNumber(getNextChapterNumber(chapters));
+        setRevisionNote(null);
+        router.replace(`/Novels/${novelId}/Manage`);
         return;
       }
 
@@ -521,6 +560,12 @@ function ManageChaptersPageContent() {
           </div>
         </div>
 
+        {revisionNote && (
+          <div className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-4 py-3 text-sm text-orange-200">
+            <p className="font-semibold">แอดมินขอให้แก้ไข — ส่งเข้า Ticket เดิม</p>
+            <p className="mt-1 whitespace-pre-wrap break-words">{revisionNote}</p>
+          </div>
+        )}
         {errorMessage && (
           <p
             role="alert"

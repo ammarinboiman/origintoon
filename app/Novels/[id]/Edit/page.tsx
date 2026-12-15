@@ -3,11 +3,12 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
+  loadChangesRequestedTicket,
   resubmitChangesRequestedTicket,
   type TicketRequest,
 } from "@/lib/ticketRequests";
@@ -29,7 +30,9 @@ const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 function EditNovelPageContent() {
   const { id: novelId } = useParams<{ id: string }>();
   const router = useRouter();
+  const ticketId = useSearchParams().get("ticket");
 
+  const [revisionNote, setRevisionNote] = useState<string | null>(null);
   const [novel, setNovel] = useState<NovelEditValues | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -58,7 +61,9 @@ function EditNovelPageContent() {
         if (userError) throw userError;
         if (!user) {
           router.replace(
-            `/Login?next=${encodeURIComponent(`/Novels/${novelId}/Edit`)}`
+            `/Login?next=${encodeURIComponent(
+              `/Novels/${novelId}/Edit${ticketId ? `?ticket=${ticketId}` : ""}`
+            )}`
           );
           return;
         }
@@ -114,6 +119,30 @@ function EditNovelPageContent() {
         setSynopsis(loadedNovel.synopsis ?? "");
         setCoverUrl(loadedNovel.coverUrl);
         setPreviewUrl(loadedNovel.coverUrl);
+
+        // มาจาก Ticket ที่แอดมินขอให้แก้ → เติมฟอร์มด้วยฉบับที่ถูกตีกลับ แล้วส่งเข้า Ticket เดิม
+        if (ticketId) {
+          const revision = await loadChangesRequestedTicket(
+            supabase,
+            user.id,
+            ticketId,
+            novelData.id
+          );
+          if (cancelled) return;
+          if (revision && revision.request.kind === "edit_novel") {
+            const draft = revision.request;
+            setTitle(draft.title);
+            setAuthor(draft.author ?? "");
+            setSynopsis(draft.synopsis ?? "");
+            setCoverUrl(draft.coverUrl);
+            setPreviewUrl(draft.coverUrl);
+            setRevisionNote(revision.note ?? "แอดมินขอให้แก้ไขคำขอนี้");
+          } else {
+            setErrorMessage(
+              "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว) จึงแสดงข้อมูลปัจจุบันของนิยายแทน"
+            );
+          }
+        }
       } catch (error) {
         if (!cancelled) {
           setErrorMessage(
@@ -129,7 +158,7 @@ function EditNovelPageContent() {
     return () => {
       cancelled = true;
     };
-  }, [novelId, router]);
+  }, [novelId, router, ticketId]);
 
   useEffect(() => {
     return () => {
@@ -340,6 +369,12 @@ function EditNovelPageContent() {
           <ThemeToggle variant="onDark" />
         </div>
 
+        {revisionNote && (
+          <div className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-4 py-3 text-sm text-orange-100">
+            <p className="font-semibold">แอดมินขอให้แก้ไข — ส่งเข้า Ticket เดิม</p>
+            <p className="mt-1 whitespace-pre-wrap break-words">{revisionNote}</p>
+          </div>
+        )}
         {errorMessage && (
           <p
             role="alert"
