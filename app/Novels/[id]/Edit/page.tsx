@@ -8,7 +8,9 @@ import { supabase } from "@/lib/supabase";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
+  loadChangesRequestedNovelTicket,
   loadChangesRequestedTicket,
+  resubmitChangesRequestedNovel,
   resubmitChangesRequestedTicket,
   type TicketRequest,
 } from "@/lib/ticketRequests";
@@ -33,6 +35,8 @@ function EditNovelPageContent() {
   const ticketId = useSearchParams().get("ticket");
 
   const [revisionNote, setRevisionNote] = useState<string | null>(null);
+  // Ticket "ขอเผยแพร่นิยาย" (publish_novel) ที่ถูกขอให้แก้ → แก้ตัวนิยายแล้วส่งเข้า Ticket เดิม
+  const [novelTicketId, setNovelTicketId] = useState<string | null>(null);
   const [novel, setNovel] = useState<NovelEditValues | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -138,9 +142,24 @@ function EditNovelPageContent() {
             setPreviewUrl(draft.coverUrl);
             setRevisionNote(revision.note ?? "แอดมินขอให้แก้ไขคำขอนี้");
           } else {
-            setErrorMessage(
-              "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว) จึงแสดงข้อมูลปัจจุบันของนิยายแทน"
+            const novelRevision = await loadChangesRequestedNovelTicket(
+              supabase,
+              user.id,
+              ticketId,
+              novelData.id
             );
+            if (cancelled) return;
+            if (novelRevision) {
+              // ข้อมูลที่ถูกตีกลับคือข้อมูลในแถวนิยายซึ่งเติมฟอร์มไว้แล้วด้านบน
+              setNovelTicketId(novelRevision.id);
+              setRevisionNote(
+                novelRevision.note ?? "แอดมินขอให้แก้ไขนิยายเรื่องนี้"
+              );
+            } else {
+              setErrorMessage(
+                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว) จึงแสดงข้อมูลปัจจุบันของนิยายแทน"
+              );
+            }
           }
         }
       } catch (error) {
@@ -229,14 +248,16 @@ function EditNovelPageContent() {
     let uploadedCoverPath: string | null = null;
     try {
       // เคยส่งคำขอแก้ไขนิยายเรื่องนี้แล้วและยังรอตรวจ → ไม่ส่งซ้ำ (เช็กก่อนอัปโหลดปก)
-      const duplicate = await findPendingDuplicateTicket(supabase, userId, {
-        kind: "edit_novel",
-        novelId: novel.id,
-        novelTitle: novel.title,
-        title: nextTitle,
-        author: nextAuthor,
-        coverUrl: null,
-      } satisfies TicketRequest);
+      const duplicate = novelTicketId
+        ? null
+        : await findPendingDuplicateTicket(supabase, userId, {
+            kind: "edit_novel",
+            novelId: novel.id,
+            novelTitle: novel.title,
+            title: nextTitle,
+            author: nextAuthor,
+            coverUrl: null,
+          } satisfies TicketRequest);
       if (duplicate) {
         setErrorMessage(duplicateTicketMessage(duplicate));
         return;
@@ -268,6 +289,24 @@ function EditNovelPageContent() {
         nextCoverUrl = supabase.storage
           .from(COVER_BUCKET)
           .getPublicUrl(uploadedCoverPath).data.publicUrl;
+      }
+
+      // นิยายที่ขอเผยแพร่แล้วถูกตีกลับ → อัปเดตนิยายและส่งเข้า Ticket publish_novel เดิม
+      if (novelTicketId) {
+        if (!nextCoverUrl?.trim()) throw new Error("กรุณาเลือกภาพปกนิยายก่อนส่ง");
+        await resubmitChangesRequestedNovel(supabase, {
+          ticketId: novelTicketId,
+          title: nextTitle,
+          author: nextAuthor,
+          synopsis: nextSynopsis,
+          coverUrl: nextCoverUrl,
+        });
+        setSubmitted(true);
+        setSuccessMessage("ส่งฉบับแก้ไขให้แอดมินตรวจสอบอีกครั้งแล้ว");
+        window.location.assign(
+          new URL("/Profile?tab=tickets", window.location.origin).toString()
+        );
+        return;
       }
 
       const request = {

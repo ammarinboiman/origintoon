@@ -7,6 +7,7 @@ import {
   ticketRequestLabelFromTitle,
 } from "@/lib/ticketRequests";
 import { ticketDetailsDigest } from "@/lib/ticketDigest";
+import { novelContentDigest } from "@/lib/novelDigest";
 import { scanLanguages, type LanguageAlert } from "@/lib/languageScan";
 import { scanProfanity, type ProfanityAlert } from "@/lib/profanity";
 import { scanSpam, type SpamAlert } from "@/lib/spamScan";
@@ -506,14 +507,28 @@ async function syncNovelApprovalTicket(
   client: SupabaseClient,
   novelId: string,
   status: ApprovalStatus,
-  adminNote: string | null
+  adminNote: string | null,
+  options: { requestChanges?: boolean } = {}
 ) {
+  // ขอให้แก้ไข → Ticket ยัง pending แต่ติดสถานะ "ถูกขอให้แก้" เพื่อให้ผู้เขียนแก้ใน Ticket เดิมได้
+  // (อนุมัติ/ปฏิเสธ → ล้างสถานะนี้ เพราะ Ticket ถูกปิดแล้ว)
+  const changeRequestFields = options.requestChanges
+    ? {
+        changes_requested_at: new Date().toISOString(),
+        changes_requested_note: adminNote,
+      }
+    : {
+        changes_requested_at: null,
+        changes_requested_note: null,
+        changes_requested_digest: null,
+      };
   const { error } = await client
     .from("tickets")
     .update({
       status,
       admin_note: adminNote,
       updated_at: new Date().toISOString(),
+      ...changeRequestFields,
     })
     .eq("type", "publish_novel")
     .eq("target_id", novelId)
@@ -533,24 +548,6 @@ type ReviewState =
   | "awaiting_author"
   | "author_edited"
   | null;
-
-function novelContentDigest(novel: {
-  title: string;
-  author: string | null;
-  synopsis: string | null;
-  cover_url: string | null;
-  is_nsfw: boolean | null;
-}): string {
-  return digestText(
-    JSON.stringify([
-      novel.title,
-      novel.author ?? "",
-      novel.synopsis ?? "",
-      novel.cover_url ?? "",
-      Boolean(novel.is_nsfw),
-    ])
-  );
-}
 
 function chapterContentDigest(chapter: {
   chapter_number: number;
@@ -1082,7 +1079,8 @@ export async function POST(request: NextRequest) {
       client,
       novel.id,
       status,
-      action.action === "approve_novel" ? null : action.note
+      action.action === "approve_novel" ? null : action.note,
+      { requestChanges: action.action === "request_novel_changes" }
     );
     if (ticketSyncError) return databaseError(ticketSyncError.message);
 

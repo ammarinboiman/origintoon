@@ -162,6 +162,10 @@ function getTicketRequest(ticket: ProfileTicket): TicketRequest | null {
 /** Ticket ที่แอดมินขอให้แก้ไข (ยัง pending) → ลิงก์ไปหน้าแก้ไขเพื่อส่งฉบับใหม่เข้า Ticket เดิม */
 function getTicketRevisionHref(ticket: ProfileTicket): string | null {
   if (ticket.status !== "pending" || !ticket.changes_requested_at) return null;
+  // นิยายที่ขอเผยแพร่แล้วถูกขอให้แก้ → ไปหน้า Edit แก้ตัวนิยายแล้วส่งเข้า Ticket เดิม
+  if (ticket.type === "publish_novel" && ticket.target_id) {
+    return `/Novels/${encodeURIComponent(ticket.target_id)}/Edit?ticket=${encodeURIComponent(ticket.id)}`;
+  }
   const request = getTicketRequest(ticket);
   if (!request) return null;
   const novelPath = `/Novels/${encodeURIComponent(request.novelId)}`;

@@ -421,3 +421,109 @@ export async function loadChangesRequestedTicket(
     note: data.changes_requested_note || data.admin_note || null,
   };
 }
+
+/**
+ * โหลด Ticket "ขอเผยแพร่นิยาย" (publish_novel) ที่แอดมินขอให้แก้ไข (ใช้กับ ?ticket=<id> ในหน้า Edit)
+ * ข้อมูลนิยายที่ถูกตีกลับอยู่ในแถวนิยายเอง จึงคืนแค่ข้อความจากแอดมิน
+ * คืน null ถ้าไม่ใช่ Ticket ของผู้ใช้, ปิดไปแล้ว, ไม่ได้ถูกขอให้แก้ หรือเป็นคนละนิยาย
+ */
+export async function loadChangesRequestedNovelTicket(
+  client: unknown,
+  userId: string,
+  ticketId: string,
+  novelId: string
+): Promise<{ id: string; note: string | null } | null> {
+  const { data, error } = await (
+    client as {
+      from: (table: string) => {
+        select: (columns: string) => {
+          eq: (column: string, value: string) => {
+            eq: (column: string, value: string) => {
+              eq: (column: string, value: string) => {
+                eq: (column: string, value: string) => {
+                  not: (
+                    column: string,
+                    operator: string,
+                    value: null
+                  ) => {
+                    maybeSingle: () => PromiseLike<{
+                      data: {
+                        id: string;
+                        target_id: string | null;
+                        changes_requested_note: string | null;
+                        admin_note: string | null;
+                      } | null;
+                      error: { message: string } | null;
+                    }>;
+                  };
+                };
+              };
+            };
+          };
+        };
+      };
+    }
+  )
+    .from("tickets")
+    .select("id, target_id, changes_requested_note, admin_note")
+    .eq("id", ticketId)
+    .eq("user_id", userId)
+    .eq("type", "publish_novel")
+    .eq("status", "pending")
+    .not("changes_requested_at", "is", null)
+    .maybeSingle();
+
+  if (error || !data || String(data.target_id) !== novelId) return null;
+  return {
+    id: data.id,
+    note: data.changes_requested_note || data.admin_note || null,
+  };
+}
+
+/**
+ * ส่งฉบับแก้ไขของนิยายที่ขอเผยแพร่เข้า Ticket publish_novel เดิม (ไม่เปิด Ticket ใหม่)
+ * โยน Error พร้อมข้อความภาษาไทยเมื่อยังไม่ได้แก้เนื้อหา หรือส่งไม่สำเร็จ
+ */
+export async function resubmitChangesRequestedNovel(
+  client: unknown,
+  input: {
+    ticketId: string;
+    title: string;
+    author: string | null;
+    synopsis: string | null;
+    coverUrl: string;
+  }
+): Promise<void> {
+  const auth = (
+    client as {
+      auth: {
+        getSession: () => Promise<{
+          data: { session: { access_token: string } | null };
+        }>;
+      };
+    }
+  ).auth;
+  const { data } = await auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("กรุณาเข้าสู่ระบบอีกครั้ง");
+
+  const response = await fetch("/api/tickets/resubmit-novel", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(input),
+    cache: "no-store",
+  });
+  const result = (await response.json().catch(() => null)) as {
+    resubmitted?: boolean;
+    message?: string;
+  } | null;
+  if (!response.ok) {
+    throw new Error(result?.message || "ส่งฉบับแก้ไขไม่สำเร็จ");
+  }
+  if (!result?.resubmitted) {
+    throw new Error("ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว)");
+  }
+}
