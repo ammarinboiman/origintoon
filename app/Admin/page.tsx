@@ -1666,7 +1666,7 @@ export default function AdminDashboardPage() {
                                     decision: "request_changes",
                                   });
                                 }}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                               >
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>ปฏิเสธให้แก้ไข</span>
@@ -1683,7 +1683,7 @@ export default function AdminDashboardPage() {
                                   decision: "reject",
                                 });
                               }}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
                               <span>ปฏิเสธและปิด Ticket</span>
