@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { AI_AUTHOR_NAME } from "@/lib/aiAuthor";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
@@ -37,6 +38,8 @@ function EditNovelPageContent() {
   const [revisionNote, setRevisionNote] = useState<string | null>(null);
   // Ticket "ขอเผยแพร่นิยาย" (publish_novel) ที่ถูกขอให้แก้ → แก้ตัวนิยายแล้วส่งเข้า Ticket เดิม
   const [novelTicketId, setNovelTicketId] = useState<string | null>(null);
+  // Ticket คำขอแก้ไขข้อมูลนิยาย (edit_novel) ที่ถูกขอให้แก้ → ส่งฉบับแก้เข้า Ticket นี้
+  const [editTicketId, setEditTicketId] = useState<string | null>(null);
   const [novel, setNovel] = useState<NovelEditValues | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -51,6 +54,9 @@ function EditNovelPageContent() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  // ล็อกผู้แต่งเมื่อเปิดจาก Ticket ที่แอดมินขอให้แก้ หรือเป็นนิยายที่สร้างด้วย AI
+  const isAiNovel = novel?.author === AI_AUTHOR_NAME;
+  const authorLocked = Boolean(ticketId) || isAiNovel;
 
   useEffect(() => {
     let cancelled = false;
@@ -136,11 +142,11 @@ function EditNovelPageContent() {
           if (revision && revision.request.kind === "edit_novel") {
             const draft = revision.request;
             setTitle(draft.title);
-            setAuthor(draft.author ?? "");
             setSynopsis(draft.synopsis ?? "");
             setCoverUrl(draft.coverUrl);
             setPreviewUrl(draft.coverUrl);
             setRevisionNote(revision.note ?? "แอดมินขอให้แก้ไขคำขอนี้");
+            setEditTicketId(revision.id);
           } else {
             const novelRevision = await loadChangesRequestedNovelTicket(
               supabase,
@@ -157,7 +163,7 @@ function EditNovelPageContent() {
               );
             } else {
               setErrorMessage(
-                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว) จึงแสดงข้อมูลปัจจุบันของนิยายแทน"
+                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว หรือคุณส่งฉบับแก้ไขไปแล้วและรอแอดมินตรวจสอบ) จึงแสดงข้อมูลปัจจุบันของนิยายแทน"
               );
             }
           }
@@ -207,13 +213,13 @@ function EditNovelPageContent() {
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitLockRef.current) return;
+    if (submitLockRef.current || submitted) return;
     setErrorMessage(null);
     setSuccessMessage(null);
     if (!novel || !userId) return;
 
     const nextTitle = title.trim();
-    const nextAuthor = author.trim() || null;
+    const nextAuthor = authorLocked ? novel.author : author.trim() || null;
     const nextSynopsis = synopsis.trim() || null;
     if (
       !nextTitle ||
@@ -323,7 +329,8 @@ function EditNovelPageContent() {
       const resubmitted = await resubmitChangesRequestedTicket(
         supabase,
         request as TicketRequest,
-        ticketTitle
+        ticketTitle,
+        editTicketId
       );
       if (resubmitted === "none") {
         const { error: ticketError } = await supabase.from("tickets").insert({
@@ -433,16 +440,16 @@ function EditNovelPageContent() {
 
         <form
           onSubmit={handleSubmit}
-          className="space-y-5 rounded-2xl bg-white p-5 text-gray-900 shadow-xl sm:p-8"
+          className="space-y-5 rounded-2xl border border-line bg-surface p-5 text-fg shadow-xl sm:p-8"
         >
           <div className="flex flex-col items-center">
             <label
               htmlFor="novel-cover"
-              className="mb-2 text-sm font-bold text-blue-700"
+              className="mb-2 text-sm font-bold text-fg"
             >
-              ภาพปกนิยาย <span className="text-red-600">*</span>
+              ภาพปกนิยาย <span className="text-danger">*</span>
             </label>
-            <div className="relative flex h-64 w-48 items-center justify-center overflow-hidden rounded-lg border border-gray-300 bg-white shadow-inner">
+            <div className="relative flex h-64 w-48 items-center justify-center overflow-hidden rounded-lg border border-line-strong bg-cover shadow-inner">
               {previewUrl ? (
                 <Image
                   src={previewUrl}
@@ -453,7 +460,7 @@ function EditNovelPageContent() {
                   className="object-cover"
                 />
               ) : (
-                <span className="px-4 text-center text-xs text-gray-400">
+                <span className="px-4 text-center text-xs text-muted">
                   ยังไม่มีภาพหน้าปก
                 </span>
               )}
@@ -461,7 +468,7 @@ function EditNovelPageContent() {
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <label
                 htmlFor="novel-cover"
-                className="cursor-pointer rounded-md bg-gray-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-gray-700"
+                className="cursor-pointer rounded-md border border-line-strong px-3 py-1.5 text-xs font-semibold text-fg transition hover:bg-fg/10"
               >
                 เลือกภาพปก
               </label>
@@ -474,7 +481,7 @@ function EditNovelPageContent() {
                     setPreviewUrl(null);
                     setErrorMessage(null);
                   }}
-                  className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700"
+                  className="rounded-md border border-danger/60 px-3 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger-soft"
                 >
                   ลบภาพปก
                 </button>
@@ -487,10 +494,10 @@ function EditNovelPageContent() {
               onChange={handleCoverChange}
               className="sr-only"
             />
-            <p className="mt-2 text-xs text-gray-600">
+            <p className="mt-2 text-xs text-muted">
               JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB
             </p>
-            <p className="mt-1 text-center text-xs text-gray-600">
+            <p className="mt-1 text-center text-xs text-muted">
               แนะนำภาพแนวตั้งอัตราส่วน 3:4 เช่น 600 × 800 พิกเซล
               ภาพอัตราส่วนอื่นอาจถูกครอปให้พอดีกับกรอบปก
             </p>
@@ -498,7 +505,7 @@ function EditNovelPageContent() {
 
           <div>
             <label htmlFor="novel-title" className="mb-1 block text-sm font-bold">
-              ชื่อเรื่อง <span className="text-red-600">*</span>
+              ชื่อเรื่อง <span className="text-danger">*</span>
             </label>
             <input
               id="novel-title"
@@ -507,7 +514,7 @@ function EditNovelPageContent() {
               maxLength={200}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+              className="w-full rounded-lg border border-line-strong bg-field px-3.5 py-2.5 text-sm text-fg outline-none focus:border-brand"
             />
           </div>
 
@@ -524,9 +531,19 @@ function EditNovelPageContent() {
                 type="text"
                 maxLength={200}
                 value={author}
+                readOnly={authorLocked}
                 onChange={(event) => setAuthor(event.target.value)}
-                className="w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+                className={`w-full rounded-lg border px-3.5 py-2.5 text-sm outline-none ${
+                  authorLocked
+                    ? "cursor-not-allowed border-line bg-panel text-muted"
+                    : "border-line-strong bg-field text-fg focus:border-brand"
+                }`}
               />
+              {isAiNovel && (
+                <p className="mt-1 text-[11px] text-muted">
+                  ล็อกอัตโนมัติสำหรับผลงานที่สร้างด้วย AI
+                </p>
+              )}
             </div>
 
             <div>
@@ -541,7 +558,7 @@ function EditNovelPageContent() {
                 type="text"
                 readOnly
                 value={novel.providerName}
-                className="w-full rounded-lg border border-gray-300 bg-gray-100 px-3.5 py-2.5 text-sm text-gray-700 outline-none"
+                className="w-full cursor-not-allowed rounded-lg border border-line bg-panel px-3.5 py-2.5 text-sm text-muted outline-none"
               />
             </div>
           </div>
@@ -560,21 +577,21 @@ function EditNovelPageContent() {
               value={synopsis}
               onChange={(event) => setSynopsis(event.target.value)}
               placeholder="เขียนเรื่องย่อหรือคำโปรยของนิยาย..."
-              className="w-full resize-y rounded-lg border border-gray-300 bg-white p-3.5 text-sm outline-none focus:border-blue-500"
+              className="w-full resize-y rounded-lg border border-line-strong bg-field p-3.5 text-sm text-fg outline-none placeholder:text-muted focus:border-brand"
             />
           </div>
 
           <div className="flex flex-wrap justify-end gap-3">
             <Link
               href="/Profile?tab=novels"
-              className="rounded-lg bg-gray-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-700"
+              className="rounded-lg border border-line-strong px-4 py-2.5 text-sm font-semibold text-fg transition hover:bg-fg/10"
             >
               ยกเลิก
             </Link>
             <button
               type="submit"
               disabled={saving || submitted}
-              className="rounded-lg bg-[#0070e0] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#005bb5] disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-brand px-5 py-2.5 text-sm font-bold text-brand-ink transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving
                 ? "กำลังส่งคำขอ..."

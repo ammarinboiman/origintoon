@@ -54,7 +54,15 @@ export async function POST(request: Request) {
   } catch {
     return fail("รูปแบบคำขอไม่ถูกต้อง", 400);
   }
-  const record = (body ?? {}) as { title?: unknown; details?: unknown };
+  const record = (body ?? {}) as {
+    title?: unknown;
+    details?: unknown;
+    ticketId?: unknown;
+  };
+  const explicitTicketId =
+    typeof record.ticketId === "string" && record.ticketId.trim()
+      ? record.ticketId.trim()
+      : null;
   const title = typeof record.title === "string" ? record.title.trim() : "";
   const details = typeof record.details === "string" ? record.details : "";
   const parsed = parseTicketRequestDetails(details);
@@ -68,7 +76,7 @@ export async function POST(request: Request) {
   const admin = createClient(supabaseUrl, serviceKey, options);
   const { data: rows, error } = await admin
     .from("tickets")
-    .select("id, details, changes_requested_digest")
+    .select("id, details, changes_requested_digest, changes_resubmitted_at")
     .eq("user_id", userId)
     .eq("type", "general")
     .eq("status", "pending")
@@ -76,12 +84,51 @@ export async function POST(request: Request) {
     .like("details", `%"novelId":${JSON.stringify(parsed.novelId)}%`);
   if (error) return fail(error.message, 500);
 
-  const key = ticketRequestDuplicateKey(parsed);
-  const target = (rows ?? []).find((row) => {
-    const existing = parseTicketRequestDetails(row.details);
-    return existing ? ticketRequestDuplicateKey(existing) === key : false;
-  });
-  if (!target) return NextResponse.json({ resubmitted: false }, { headers });
+  let target:
+    | {
+        id: string;
+        details: string | null;
+        changes_requested_digest: string | null;
+        changes_resubmitted_at: string | null;
+      }
+    | undefined;
+  if (explicitTicketId) {
+    // เปิดมาจาก Ticket ที่ถูกขอให้แก้ → ส่งเข้า Ticket นั้นเสมอ แม้ผู้เขียนแก้เลขตอน
+    // (เลขตอนอยู่ในคีย์จับคู่ ถ้าไม่ระบุ Ticket จะหา Ticket เดิมไม่เจอแล้วเปิดใบใหม่)
+    target = (rows ?? []).find((row) => row.id === explicitTicketId);
+    if (!target) {
+      return fail("ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว)", 409);
+    }
+    const existing = parseTicketRequestDetails(target.details);
+    const sameKind =
+      existing?.kind === parsed.kind &&
+      (existing.kind !== "manage_chapter" ||
+        (parsed.kind === "manage_chapter" &&
+          existing.operation === parsed.operation &&
+          (existing.operation === "add" ||
+            existing.chapterId === parsed.chapterId)));
+    if (!sameKind) {
+      return fail(
+        "คำขอนี้ไม่ตรงกับ Ticket เดิมที่ถูกขอให้แก้ (ประเภทหรือตอนที่แก้ต้องเป็นตอนเดิม)",
+        409
+      );
+    }
+  } else {
+    const key = ticketRequestDuplicateKey(parsed);
+    target = (rows ?? []).find((row) => {
+      const existing = parseTicketRequestDetails(row.details);
+      return existing ? ticketRequestDuplicateKey(existing) === key : false;
+    });
+    if (!target) return NextResponse.json({ resubmitted: false }, { headers });
+  }
+
+  // ส่งฉบับแก้ไขไปแล้ว → รอแอดมินตัดสิน (อนุมัติ/ปฏิเสธ/ขอแก้อีกรอบ) ไม่รับส่งซ้ำ
+  if (target.changes_resubmitted_at) {
+    return fail(
+      "คุณส่งฉบับแก้ไขไปแล้ว รอแอดมินตรวจสอบ ไม่ต้องส่งซ้ำ",
+      409
+    );
+  }
 
   const digest = ticketDetailsDigest(details);
   if (!target.changes_requested_digest || target.changes_requested_digest === digest) {
@@ -91,9 +138,22 @@ export async function POST(request: Request) {
     );
   }
 
+  // ส่งฉบับนี้เข้า Ticket ไปแล้ว (กดส่งซ้ำ/เปิดสองแท็บ) → ไม่อัปเดตซ้ำ
+  if (ticketDetailsDigest(target.details) === digest) {
+    return fail(
+      "คุณส่งฉบับนี้เข้า Ticket ไปแล้ว รอแอดมินตรวจสอบอีกครั้ง ไม่ต้องส่งซ้ำ",
+      409
+    );
+  }
+
   const { data: updated, error: updateError } = await admin
     .from("tickets")
-    .update({ title, details, updated_at: new Date().toISOString() })
+    .update({
+      title,
+      details,
+      changes_resubmitted_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
     .eq("id", target.id)
     .eq("user_id", userId)
     .eq("status", "pending")

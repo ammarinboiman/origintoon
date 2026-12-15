@@ -32,6 +32,8 @@ function ManageChaptersPageContent() {
   const ticketId = useSearchParams().get("ticket");
 
   const [revisionNote, setRevisionNote] = useState<string | null>(null);
+  // Ticket ที่ถูกขอให้แก้ซึ่งโหลดมาเติมฟอร์ม → ส่งฉบับแก้เข้า Ticket นี้เสมอ (แม้แก้เลขตอน)
+  const [revisionTicketId, setRevisionTicketId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [novelTitle, setNovelTitle] = useState("");
   const [chapters, setChapters] = useState<Chapter[]>([]);
@@ -177,6 +179,7 @@ function ManageChaptersPageContent() {
           setSelectedChapterId("");
           setChapterNumber(getNextChapterNumber(result.chapters));
           setRevisionNote(null);
+          setRevisionTicketId(null);
 
           // มาจาก Ticket ที่แอดมินขอให้แก้ → เติมฟอร์มด้วยฉบับที่ถูกตีกลับ แล้วส่งเข้า Ticket เดิม
           if (ticketId) {
@@ -202,9 +205,10 @@ function ManageChaptersPageContent() {
               setTitle(draft.chapterTitle ?? "");
               setContent(draft.content);
               setRevisionNote(revision.note ?? "แอดมินขอให้แก้ไขคำขอนี้");
+              setRevisionTicketId(revision.id);
             } else {
               setErrorMessage(
-                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว หรือตอนถูกลบไปแล้ว)"
+                "ไม่พบ Ticket ที่รอแก้ไข (อาจถูกดำเนินการแล้ว ตอนถูกลบไปแล้ว หรือคุณส่งฉบับแก้ไขไปแล้วและรอแอดมินตรวจสอบ)"
               );
             }
           }
@@ -450,7 +454,8 @@ function ManageChaptersPageContent() {
       const resubmitted = await resubmitChangesRequestedTicket(
         supabase,
         requestPayload,
-        ticketTitle
+        ticketTitle,
+        revisionTicketId
       );
       if (resubmitted === "resubmitted") {
         setSuccessMessage(
@@ -462,6 +467,7 @@ function ManageChaptersPageContent() {
         setContent("");
         setChapterNumber(getNextChapterNumber(chapters));
         setRevisionNote(null);
+        setRevisionTicketId(null);
         router.replace(`/Novels/${novelId}/Manage`);
         return;
       }

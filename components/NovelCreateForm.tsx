@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
 import { supabase } from "@/lib/supabase";
+import { AI_AUTHOR_NAME } from "@/lib/aiAuthor";
 import { ensureMyProfile } from "@/lib/profiles";
 
 interface ProviderOption {
@@ -26,7 +27,6 @@ interface ProviderOption {
 const COVER_BUCKET = "covers";
 const MAX_COVER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const AI_AUTHOR_NAME = "AI (OriginToon)";
 const NOVEL_AI_DAILY_LIMIT = 5;
 
 const NSFW_KEYWORDS = [
@@ -196,6 +196,7 @@ export default function NovelCreateForm({
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -507,6 +508,8 @@ export default function NovelCreateForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // กันกดส่งซ้ำ/กด Enter ซ้ำระหว่างรอ (state อัปเดตไม่ทันจะสร้างนิยายและ Ticket ซ้ำ)
+    if (submitLockRef.current) return;
     setErrorMsg(null);
 
     if (!userId) return;
@@ -529,6 +532,7 @@ export default function NovelCreateForm({
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
 
     const { data: createdNovel, error: novelError } = await supabase
@@ -549,6 +553,7 @@ export default function NovelCreateForm({
 
     if (novelError || !createdNovel) {
       setErrorMsg(novelError?.message || "ไม่สามารถสร้างเรื่องนิยายได้");
+      submitLockRef.current = false;
       setSubmitting(false);
       return;
     }

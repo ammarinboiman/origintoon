@@ -321,7 +321,8 @@ export function duplicateTicketMessage(existing: {
 export async function resubmitChangesRequestedTicket(
   client: unknown,
   request: TicketRequest,
-  title: string
+  title: string,
+  ticketId?: string | null
 ): Promise<"resubmitted" | "none"> {
   const auth = (
     client as {
@@ -342,7 +343,11 @@ export async function resubmitChangesRequestedTicket(
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ title, details: JSON.stringify(request) }),
+    body: JSON.stringify({
+      title,
+      details: JSON.stringify(request),
+      ...(ticketId ? { ticketId } : {}),
+    }),
     cache: "no-store",
   });
   const result = (await response.json().catch(() => null)) as {
@@ -392,6 +397,7 @@ export async function loadChangesRequestedTicket(
                       details: string | null;
                       changes_requested_note: string | null;
                       admin_note: string | null;
+                      changes_resubmitted_at: string | null;
                     } | null;
                     error: { message: string } | null;
                   }>;
@@ -404,14 +410,17 @@ export async function loadChangesRequestedTicket(
     }
   )
     .from("tickets")
-    .select("id, title, details, changes_requested_note, admin_note")
+    .select(
+      "id, title, details, changes_requested_note, admin_note, changes_resubmitted_at"
+    )
     .eq("id", ticketId)
     .eq("user_id", userId)
     .eq("status", "pending")
     .not("changes_requested_at", "is", null)
     .maybeSingle();
 
-  if (error || !data) return null;
+  // ส่งฉบับแก้ไขไปแล้ว → รอแอดมินตัดสิน ไม่เปิดให้แก้/ส่งซ้ำ
+  if (error || !data || data.changes_resubmitted_at) return null;
   const request = parseTicketRequestDetails(data.details);
   if (!request || request.novelId !== novelId) return null;
   return {
@@ -452,6 +461,7 @@ export async function loadChangesRequestedNovelTicket(
                         target_id: string | null;
                         changes_requested_note: string | null;
                         admin_note: string | null;
+                        changes_resubmitted_at: string | null;
                       } | null;
                       error: { message: string } | null;
                     }>;
@@ -465,7 +475,9 @@ export async function loadChangesRequestedNovelTicket(
     }
   )
     .from("tickets")
-    .select("id, target_id, changes_requested_note, admin_note")
+    .select(
+      "id, target_id, changes_requested_note, admin_note, changes_resubmitted_at"
+    )
     .eq("id", ticketId)
     .eq("user_id", userId)
     .eq("type", "publish_novel")
@@ -473,7 +485,14 @@ export async function loadChangesRequestedNovelTicket(
     .not("changes_requested_at", "is", null)
     .maybeSingle();
 
-  if (error || !data || String(data.target_id) !== novelId) return null;
+  if (
+    error ||
+    !data ||
+    data.changes_resubmitted_at ||
+    String(data.target_id) !== novelId
+  ) {
+    return null;
+  }
   return {
     id: data.id,
     note: data.changes_requested_note || data.admin_note || null,

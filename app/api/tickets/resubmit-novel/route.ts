@@ -57,10 +57,6 @@ export async function POST(request: Request) {
   const record = (body ?? {}) as Record<string, unknown>;
   const ticketId = typeof record.ticketId === "string" ? record.ticketId.trim() : "";
   const title = typeof record.title === "string" ? record.title.trim() : "";
-  const author =
-    typeof record.author === "string" && record.author.trim()
-      ? record.author.trim()
-      : null;
   const synopsis =
     typeof record.synopsis === "string" && record.synopsis.trim()
       ? record.synopsis.trim()
@@ -72,11 +68,10 @@ export async function POST(request: Request) {
     !ticketId ||
     !title ||
     title.length > 200 ||
-    (author?.length ?? 0) > 200 ||
     (synopsis?.length ?? 0) > 20_000 ||
     !coverUrl
   ) {
-    return fail("ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบชื่อเรื่อง ผู้แต่ง เรื่องย่อ และภาพปก", 400);
+    return fail("ข้อมูลไม่ถูกต้อง กรุณาตรวจสอบชื่อเรื่อง เรื่องย่อ และภาพปก", 400);
   }
 
   const admin = createClient(supabaseUrl, serviceKey, options);
@@ -84,7 +79,7 @@ export async function POST(request: Request) {
   // 1) Ticket ต้องเป็นของผู้ใช้ ยังเปิดอยู่ และถูกขอให้แก้
   const { data: ticket, error: ticketError } = await admin
     .from("tickets")
-    .select("id, target_id")
+    .select("id, target_id, changes_resubmitted_at")
     .eq("id", ticketId)
     .eq("user_id", userId)
     .eq("type", "publish_novel")
@@ -94,6 +89,13 @@ export async function POST(request: Request) {
   if (ticketError) return fail(ticketError.message, 500);
   if (!ticket?.target_id) {
     return NextResponse.json({ resubmitted: false }, { headers });
+  }
+  // ส่งฉบับแก้ไขไปแล้ว → รอแอดมินตัดสิน (อนุมัติ/ปฏิเสธ/ขอแก้อีกรอบ) ไม่รับส่งซ้ำ
+  if (ticket.changes_resubmitted_at) {
+    return fail(
+      "คุณส่งฉบับแก้ไขไปแล้ว รอแอดมินตรวจสอบ ไม่ต้องส่งซ้ำ",
+      409
+    );
   }
 
   // 2) นิยายต้องเป็นของผู้ใช้ ยัง pending และถูกขอให้แก้
@@ -112,6 +114,9 @@ export async function POST(request: Request) {
   if (novel.approval_status !== "pending" || !novel.changes_requested_at) {
     return fail("นิยายนี้ไม่ได้อยู่ในสถานะรอแก้ไข (อาจถูกดำเนินการแล้ว)", 409);
   }
+
+  // ผู้แต่งแก้ผ่าน Ticket ไม่ได้ → ใช้ค่าเดิมในฐานข้อมูลเสมอ ไม่รับจากคำขอ
+  const author = novel.author;
 
   // 3) ปกต้องเป็นปกเดิม หรือไฟล์ในที่เก็บปกของระบบเท่านั้น
   const coverPrefix = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object/public/covers/`;
@@ -137,12 +142,19 @@ export async function POST(request: Request) {
     );
   }
 
+  // ส่งฉบับนี้ไปแล้ว (กดส่งซ้ำ/เปิดสองแท็บ) → ไม่อัปเดตซ้ำ
+  if (novelContentDigest(novel) === nextDigest) {
+    return fail(
+      "คุณส่งฉบับนี้ไปแล้ว รอแอดมินตรวจสอบอีกครั้ง ไม่ต้องส่งซ้ำ",
+      409
+    );
+  }
+
   const now = new Date().toISOString();
   const { data: updated, error: updateError } = await admin
     .from("novels")
     .update({
       title,
-      author,
       synopsis,
       cover_url: coverUrl,
       updated_at: now,
@@ -155,10 +167,10 @@ export async function POST(request: Request) {
   if (updateError) return fail(updateError.message, 500);
   if (!updated) return fail("นิยายนี้ถูกดำเนินการแล้ว", 409);
 
-  // Ticket เดิมยังเปิดอยู่ (ไม่เปลี่ยนสถานะ) แค่บันทึกเวลาที่ผู้เขียนส่งฉบับแก้ไข
+  // Ticket เดิมยังเปิดอยู่ (ไม่เปลี่ยนสถานะ) แค่บันทึกว่าผู้เขียนส่งฉบับแก้ไขแล้ว
   const { error: touchError } = await admin
     .from("tickets")
-    .update({ updated_at: now })
+    .update({ updated_at: now, changes_resubmitted_at: now })
     .eq("id", ticket.id)
     .eq("status", "pending");
   if (touchError) return fail(touchError.message, 500);

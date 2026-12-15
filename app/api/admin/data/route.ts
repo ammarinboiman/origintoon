@@ -503,6 +503,9 @@ function digestText(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
+const CHANGES_REQUEST_PREFIX =
+  "กรุณาแก้ไขตามข้อเสนอแนะและส่งคำขออีกครั้ง: ";
+
 async function syncNovelApprovalTicket(
   client: SupabaseClient,
   novelId: string,
@@ -512,29 +515,36 @@ async function syncNovelApprovalTicket(
 ) {
   // ขอให้แก้ไข → Ticket ยัง pending แต่ติดสถานะ "ถูกขอให้แก้" เพื่อให้ผู้เขียนแก้ใน Ticket เดิมได้
   // (อนุมัติ/ปฏิเสธ → ล้างสถานะนี้ เพราะ Ticket ถูกปิดแล้ว)
+  // ข้อความถึงผู้เขียนอยู่ที่ Ticket เดิม (admin_note) ไม่เปิดใบแจ้งเตือนใหม่
   const changeRequestFields = options.requestChanges
     ? {
         changes_requested_at: new Date().toISOString(),
         changes_requested_note: adminNote,
+        changes_resubmitted_at: null,
       }
     : {
         changes_requested_at: null,
         changes_requested_note: null,
         changes_requested_digest: null,
+        changes_resubmitted_at: null,
       };
-  const { error } = await client
+  const { data, error } = await client
     .from("tickets")
     .update({
       status,
-      admin_note: adminNote,
+      admin_note:
+        options.requestChanges && adminNote
+          ? `${CHANGES_REQUEST_PREFIX}${adminNote}`
+          : adminNote,
       updated_at: new Date().toISOString(),
       ...changeRequestFields,
     })
     .eq("type", "publish_novel")
     .eq("target_id", novelId)
-    .eq("status", "pending");
+    .eq("status", "pending")
+    .select("id");
 
-  return error;
+  return { error, updatedCount: data?.length ?? 0 };
 }
 
 /**
@@ -1075,17 +1085,21 @@ export async function POST(request: NextRequest) {
 
     if (updateError) return databaseError(updateError.message);
 
-    const ticketSyncError = await syncNovelApprovalTicket(
-      client,
-      novel.id,
-      status,
-      action.action === "approve_novel" ? null : action.note,
-      { requestChanges: action.action === "request_novel_changes" }
-    );
+    const { error: ticketSyncError, updatedCount: syncedTickets } =
+      await syncNovelApprovalTicket(
+        client,
+        novel.id,
+        status,
+        action.action === "approve_novel" ? null : action.note,
+        { requestChanges: action.action === "request_novel_changes" }
+      );
     if (ticketSyncError) return databaseError(ticketSyncError.message);
 
     const ownerId = firstRelation(novel.providers)?.owner_id;
-    if (ownerId) {
+    // ขอให้แก้ไข + มี Ticket ขอเผยแพร่เดิมที่เพิ่งอัปเดตข้อความแล้ว → ไม่ต้องเปิดใบแจ้งเตือนซ้ำ
+    const skipNotice =
+      action.action === "request_novel_changes" && syncedTickets > 0;
+    if (ownerId && !skipNotice) {
       const noticeError = await sendOneWayAdminNotice(client, {
         recipientUserId: ownerId,
         targetId: novel.id,
@@ -1303,7 +1317,7 @@ export async function POST(request: NextRequest) {
 
     if (deleteError) return databaseError(deleteError.message);
 
-    const ticketSyncError = await syncNovelApprovalTicket(
+    const { error: ticketSyncError } = await syncNovelApprovalTicket(
       client,
       novel.id,
       "rejected",
@@ -1446,10 +1460,11 @@ export async function POST(request: NextRequest) {
       const { data: updatedTicket, error: updateTicketError } = await client
         .from("tickets")
         .update({
-          admin_note: action.note,
+          admin_note: `${CHANGES_REQUEST_PREFIX}${action.note}`,
           changes_requested_at: new Date().toISOString(),
           changes_requested_note: action.note,
           changes_requested_digest: ticketDetailsDigest(ticket.details),
+          changes_resubmitted_at: null,
           updated_at: new Date().toISOString(),
         })
         .eq("id", ticket.id)
@@ -1463,13 +1478,8 @@ export async function POST(request: NextRequest) {
           { status: 409, headers: { "Cache-Control": "no-store" } }
         );
       }
-      const noticeError = await sendOneWayAdminNotice(client, {
-        recipientUserId: ticket.user_id,
-        title: `กรุณาแก้ไขคำขอ: ${ticket.title}`,
-        adminNote: `กรุณาแก้ไขตามข้อเสนอแนะและส่งคำขออีกครั้ง: ${action.note}`,
-        status: "rejected",
-      });
-      if (noticeError) return databaseError(noticeError);
+      // ข้อความถึงผู้เขียนอยู่ที่ Ticket เดิม (admin_note) และขึ้นในกล่องข้อความ/ป้ายแจ้งเตือนอยู่แล้ว
+      // จึงไม่สร้างใบแจ้งเตือนใหม่ที่ "ปิดแล้ว" ซ้ำอีกใบ
       return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -1582,6 +1592,7 @@ export async function POST(request: NextRequest) {
               content: request.content,
               approval_status: "approved",
               published_at: now,
+              ...CLEAR_CHANGE_REQUEST,
             })
             .eq("id", chapter.id)
             .eq("novel_id", novel.id);

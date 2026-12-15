@@ -75,6 +75,7 @@ interface ProfileTicket {
   updated_at: string;
   changes_requested_at?: string | null;
   changes_requested_note?: string | null;
+  changes_resubmitted_at?: string | null;
 }
 
 type ProfileTicketTab = "tickets" | "novels" | "bookmarks";
@@ -162,6 +163,8 @@ function getTicketRequest(ticket: ProfileTicket): TicketRequest | null {
 /** Ticket ที่แอดมินขอให้แก้ไข (ยัง pending) → ลิงก์ไปหน้าแก้ไขเพื่อส่งฉบับใหม่เข้า Ticket เดิม */
 function getTicketRevisionHref(ticket: ProfileTicket): string | null {
   if (ticket.status !== "pending" || !ticket.changes_requested_at) return null;
+  // ผู้เขียนส่งฉบับแก้ไขแล้ว → รอแอดมินตัดสิน ไม่แสดงปุ่มให้กดซ้ำ
+  if (ticket.changes_resubmitted_at) return null;
   // นิยายที่ขอเผยแพร่แล้วถูกขอให้แก้ → ไปหน้า Edit แก้ตัวนิยายแล้วส่งเข้า Ticket เดิม
   if (ticket.type === "publish_novel" && ticket.target_id) {
     return `/Novels/${encodeURIComponent(ticket.target_id)}/Edit?ticket=${encodeURIComponent(ticket.id)}`;
@@ -477,7 +480,7 @@ function ProfilePageContent({
       const { data, error } = await supabase
         .from("tickets")
         .select(
-          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note"
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note, changes_resubmitted_at"
         )
         .eq("user_id", userId)
         .order("updated_at", { ascending: false });
@@ -766,7 +769,7 @@ function ProfilePageContent({
           status: "pending",
         })
         .select(
-          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note"
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, updated_at, changes_requested_at, changes_requested_note, changes_resubmitted_at"
         )
         .single();
 
