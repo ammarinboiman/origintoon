@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
+  resubmitChangesRequestedTicket,
   type TicketRequest,
 } from "@/lib/ticketRequests";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -249,16 +250,25 @@ function EditNovelPageContent() {
         coverUrl: nextCoverUrl,
         synopsis: nextSynopsis,
       };
-      const { error: ticketError } = await supabase.from("tickets").insert({
-        user_id: userId,
-        type: "general",
-        target_id: null,
-        title: `คำขอแก้ไขข้อมูลนิยาย: ${novel.title}`,
-        details: JSON.stringify(request),
-        status: "pending",
-      });
+      const ticketTitle = `คำขอแก้ไขข้อมูลนิยาย: ${novel.title}`;
+      // แอดมินขอให้แก้ไขไว้ → ส่งฉบับแก้ไขเข้า Ticket เดิม ไม่เปิดใหม่
+      const resubmitted = await resubmitChangesRequestedTicket(
+        supabase,
+        request as TicketRequest,
+        ticketTitle
+      );
+      if (resubmitted === "none") {
+        const { error: ticketError } = await supabase.from("tickets").insert({
+          user_id: userId,
+          type: "general",
+          target_id: null,
+          title: ticketTitle,
+          details: JSON.stringify(request),
+          status: "pending",
+        });
 
-      if (ticketError) throw ticketError;
+        if (ticketError) throw ticketError;
+      }
 
       setSubmitted(true);
       setSuccessMessage("ส่งคำขอแก้ไขข้อมูลนิยายให้แอดมินตรวจสอบแล้ว");

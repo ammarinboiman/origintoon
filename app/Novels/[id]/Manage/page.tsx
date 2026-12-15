@@ -14,6 +14,7 @@ import { supabase } from "@/lib/supabase";
 import {
   duplicateTicketMessage,
   findPendingDuplicateTicket,
+  resubmitChangesRequestedTicket,
   type TicketRequest,
 } from "@/lib/ticketRequests";
 import type { Chapter } from "@/types/novel";
@@ -406,6 +407,26 @@ function ManageChaptersPageContent() {
         content: trimmedContent,
       };
 
+      const ticketTitle = `${isEditing ? "คำขอแก้ไขตอน" : "คำขอเพิ่มตอน"}: ${novelTitle || "นิยาย"} ตอนที่ ${parsedChapterNumber}`;
+
+      // แอดมินขอให้แก้ไขไว้ → ส่งฉบับแก้ไขเข้า Ticket เดิม ไม่เปิดใหม่
+      const resubmitted = await resubmitChangesRequestedTicket(
+        supabase,
+        requestPayload,
+        ticketTitle
+      );
+      if (resubmitted === "resubmitted") {
+        setSuccessMessage(
+          "ส่งฉบับแก้ไขเข้า Ticket เดิมเรียบร้อยแล้ว รอแอดมินตรวจสอบอีกครั้ง"
+        );
+        setOperation("add");
+        setSelectedChapterId("");
+        setTitle("");
+        setContent("");
+        setChapterNumber(getNextChapterNumber(chapters));
+        return;
+      }
+
       // เคยส่งคำขอเดียวกันแล้วและยังรอตรวจ → ไม่ส่งซ้ำ
       const duplicate = await findPendingDuplicateTicket(
         supabase,
@@ -421,7 +442,7 @@ function ManageChaptersPageContent() {
         user_id: userId,
         type: "general",
         target_id: null,
-        title: `${isEditing ? "คำขอแก้ไขตอน" : "คำขอเพิ่มตอน"}: ${novelTitle || "นิยาย"} ตอนที่ ${parsedChapterNumber}`,
+        title: ticketTitle,
         details: JSON.stringify(requestPayload),
         status: "pending",
       });

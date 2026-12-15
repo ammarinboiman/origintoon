@@ -38,6 +38,61 @@ import type { ReasonAction } from "@/lib/reasonDraft";
 type RoleType = "reader" | "translator" | "admin";
 type ApprovalStatus = "pending" | "approved" | "rejected";
 type AiRiskLevel = "low" | "medium" | "high";
+// สถานะหลังแอดมินกด "ขอให้แก้ไข" (ยังเป็น pending และเปิด Ticket ค้างไว้) — ดู app/api/admin/data/route.ts
+type ReviewState =
+  | "awaiting_author"
+  | "author_edited"
+  | null;
+
+// กำลังรอผู้เขียนแก้ → อยู่แท็บ "ไม่อนุมัติ" และห้ามอนุมัติ/ขอแก้ซ้ำ
+const isWaitingForAuthor = (state: ReviewState | undefined) =>
+  state === "awaiting_author";
+
+type StatusFilter = "all" | "pending" | "approved" | "rejected";
+
+// รอผู้เขียนแก้ = status ยังเป็น pending แต่ให้ไปแสดงในแท็บ rejected
+function matchesStatusFilter(
+  filter: StatusFilter,
+  status: "pending" | "approved" | "rejected",
+  state: ReviewState | undefined
+) {
+  if (filter === "all") return true;
+  const waiting = status === "pending" && isWaitingForAuthor(state);
+  if (filter === "pending") return status === "pending" && !waiting;
+  if (filter === "rejected") return status === "rejected" || waiting;
+  return status === filter;
+}
+
+function ReviewStateBadge({
+  state,
+  note,
+}: {
+  state: ReviewState | undefined;
+  note?: string | null;
+}) {
+  if (!state) return null;
+  const label =
+    state === "awaiting_author"
+      ? "ขอให้แก้ไขแล้ว — รอผู้เขียนแก้ (Ticket ยังเปิดอยู่)"
+      : "ผู้เขียนแก้ไขแล้ว — ตรวจซ้ำได้";
+  const tone = isWaitingForAuthor(state)
+    ? "border-orange-700 bg-orange-950 text-orange-200"
+    : "border-sky-700 bg-sky-950 text-sky-200";
+  return (
+    <div className="space-y-1">
+      <span
+        className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${tone}`}
+      >
+        {label}
+      </span>
+      {note && isWaitingForAuthor(state) && (
+        <p className="text-xs text-orange-200/90 whitespace-pre-wrap break-words">
+          <span className="font-bold">สิ่งที่ขอให้แก้:</span> {note}
+        </p>
+      )}
+    </div>
+  );
+}
 
 interface AiScreeningResult {
   riskLevel: AiRiskLevel;
@@ -102,6 +157,8 @@ interface NovelRow {
   approval_status: ApprovalStatus;
   is_nsfw: boolean;
   created_at: string;
+  review_state?: ReviewState;
+  changes_requested_note?: string | null;
   providers: {
     name: string;
     owner_id: string;
@@ -116,6 +173,8 @@ interface ChapterRow {
   approval_status: ApprovalStatus;
   views: number;
   published_at: string;
+  review_state?: ReviewState;
+  changes_requested_note?: string | null;
   novels: {
     title: string;
   } | null;
@@ -131,6 +190,9 @@ interface TicketRow {
   status: ApprovalStatus;
   admin_note: string | null;
   created_at: string;
+  review_state?: ReviewState;
+  changes_requested_at?: string | null;
+  changes_requested_note?: string | null;
   profiles: {
     display_name: string | null;
   } | null;
@@ -183,7 +245,7 @@ type ActionModalState =
   | {
       mode: "respond_ticket";
       ticket: TicketRow;
-      decision: "approve" | "reject" | null;
+      decision: "approve" | "reject" | "request_changes" | null;
     }
   | null;
 
@@ -755,23 +817,23 @@ export default function AdminDashboardPage() {
     try {
       if (actionModal.mode === "reject_novel") {
         await requestAdminApi({
-          action: "reject_novel",
+          action: "request_novel_changes",
           novelId: actionModal.novel.id,
           note: trimmedNote,
         });
         setFeedback({
           type: "success",
-          text: `ปฏิเสธเรื่อง "${actionModal.novel.title}" และส่งเหตุผลให้นักเขียนแล้ว`,
+          text: `ขอให้แก้ไขเรื่อง "${actionModal.novel.title}" แล้ว ย้ายไปแท็บ "ไม่อนุมัติ" และยังเปิด Ticket ค้างไว้จนกว่าจะอนุมัติหรือปฏิเสธ`,
         });
       } else if (actionModal.mode === "reject_chapter") {
         await requestAdminApi({
-          action: "reject_chapter",
+          action: "request_chapter_changes",
           chapterId: actionModal.chapter.id,
           note: trimmedNote,
         });
         setFeedback({
           type: "success",
-          text: `ไม่อนุมัติตอนที่ ${actionModal.chapter.chapter_number} และแจ้งเหตุผลให้เจ้าของเรื่องแล้ว`,
+          text: `ขอให้แก้ไขตอนที่ ${actionModal.chapter.chapter_number} แล้ว ย้ายไปแท็บ "ไม่อนุมัติ" และยังเปิด Ticket ค้างไว้จนกว่าจะอนุมัติหรือปฏิเสธ`,
         });
       } else if (actionModal.mode === "delete_chapter") {
         await requestAdminApi({
@@ -806,7 +868,9 @@ export default function AdminDashboardPage() {
             text:
               actionModal.decision === "approve"
                 ? `ดำเนินการตามคำขอและปิด Ticket "${actionModal.ticket.title}" แล้ว`
-                : `ปฏิเสธคำขอและปิด Ticket "${actionModal.ticket.title}" แล้ว`,
+                : actionModal.decision === "request_changes"
+                  ? `ส่ง Ticket "${actionModal.ticket.title}" กลับไปแก้ไขแล้ว ย้ายไปแท็บ "ไม่อนุมัติ" โดยยังเปิด Ticket อยู่`
+                  : `ปฏิเสธคำขอและปิด Ticket "${actionModal.ticket.title}" แล้ว`,
           });
         } else {
           await requestAdminApi({
@@ -866,17 +930,19 @@ export default function AdminDashboardPage() {
     return [{ ticket, request }];
   });
   const chapterQuery = searchQuery.trim().toLowerCase();
-  const filteredLegacyChapterRequests =
-    chapterFilter === "all" || chapterFilter === "pending"
-      ? legacyChapterRequests.filter(({ request }) => {
-          const label = `ตอนที่ ${request.chapterNumber} ${request.chapterTitle ?? ""}`;
-          return (
-            !chapterQuery ||
-            request.novelTitle.toLowerCase().includes(chapterQuery) ||
-            label.toLowerCase().includes(chapterQuery)
-          );
-        })
-      : [];
+  const filteredLegacyChapterRequests = legacyChapterRequests.filter(
+    ({ ticket, request }) => {
+      if (!matchesStatusFilter(chapterFilter, "pending", ticket.review_state)) {
+        return false;
+      }
+      const label = `ตอนที่ ${request.chapterNumber} ${request.chapterTitle ?? ""}`;
+      return (
+        !chapterQuery ||
+        request.novelTitle.toLowerCase().includes(chapterQuery) ||
+        label.toLowerCase().includes(chapterQuery)
+      );
+    }
+  );
 
   const languageAlertCount = Object.values(
     screeningsByKey as Record<string, AiScreeningResult>
@@ -895,10 +961,10 @@ export default function AdminDashboardPage() {
   let reasonAssistCommentText: string | undefined;
   if (actionModal) {
     if (actionModal.mode === "reject_novel") {
-      reasonAssistAction = "reject";
+      reasonAssistAction = "changes";
       reasonAssistScreening = screeningsByKey[`novel:${actionModal.novel.id}`];
     } else if (actionModal.mode === "reject_chapter") {
-      reasonAssistAction = "reject";
+      reasonAssistAction = "changes";
       reasonAssistScreening = screeningsByKey[`chapter:${actionModal.chapter.id}`];
     } else if (actionModal.mode === "delete_novel") {
       reasonAssistAction = "delete";
@@ -909,6 +975,12 @@ export default function AdminDashboardPage() {
     } else if (actionModal.mode === "delete_comment") {
       reasonAssistAction = "comment";
       reasonAssistCommentText = actionModal.comment.content;
+    } else if (
+      actionModal.mode === "respond_ticket" &&
+      actionModal.decision === "request_changes"
+    ) {
+      reasonAssistAction = "changes";
+      reasonAssistScreening = screeningsByKey[`ticket:${actionModal.ticket.id}`];
     } else if (
       actionModal.mode === "respond_ticket" &&
       actionModal.decision === "reject"
@@ -922,19 +994,33 @@ export default function AdminDashboardPage() {
     screeningsByKey as Record<string, AiScreeningResult>
   ).filter((item) => item.spamAlert?.hasSpam).length;
 
-  const pendingNovelsCount = novels.filter(
-    (n) => n.approval_status === "pending"
+  // นับเฉพาะรายการที่แอดมินต้องลงมือตรวจจริง (ไม่รวมที่ขอให้แก้แล้วและรอผู้เขียนอยู่)
+  const pendingNovelsCount = novels.filter((n) =>
+    matchesStatusFilter("pending", n.approval_status, n.review_state)
   ).length;
   const pendingChaptersCount =
-    chapters.filter((chapter) => chapter.approval_status === "pending").length +
-    legacyChapterRequests.length;
+    chapters.filter((chapter) =>
+      matchesStatusFilter(
+        "pending",
+        chapter.approval_status,
+        chapter.review_state
+      )
+    ).length +
+    legacyChapterRequests.filter(({ ticket }) =>
+      matchesStatusFilter("pending", "pending", ticket.review_state)
+    ).length;
   const pendingTicketsCount = tickets.filter(
-    (t) => t.status === "pending"
+    (t) =>
+      t.type === "general" &&
+      matchesStatusFilter("pending", t.status, t.review_state)
   ).length;
 
   const filteredNovels = novels.filter((n) => {
-    const matchStatus =
-      novelFilter === "all" || n.approval_status === novelFilter;
+    const matchStatus = matchesStatusFilter(
+      novelFilter,
+      n.approval_status,
+      n.review_state
+    );
     const q = searchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
@@ -944,8 +1030,11 @@ export default function AdminDashboardPage() {
   });
 
   const filteredChapters = chapters.filter((chapter) => {
-    const matchStatus =
-      chapterFilter === "all" || chapter.approval_status === chapterFilter;
+    const matchStatus = matchesStatusFilter(
+      chapterFilter,
+      chapter.approval_status,
+      chapter.review_state
+    );
     const q = searchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
@@ -1222,6 +1311,11 @@ export default function AdminDashboardPage() {
                               {new Date(novel.created_at).toLocaleString("th-TH")}
                             </p>
 
+                            <ReviewStateBadge
+                              state={novel.review_state}
+                              note={novel.changes_requested_note}
+                            />
+
                             {novel.synopsis && (
                               <ExpandableSynopsis
                                 text={novel.synopsis}
@@ -1232,7 +1326,10 @@ export default function AdminDashboardPage() {
                             <AiStatusBadgeAndButton
                               itemTitle={`เรื่อง: ${novel.title}`}
                               screening={novelScreening}
-                              isPending={novel.approval_status === "pending"}
+                              isPending={
+                                novel.approval_status === "pending" &&
+                                !isWaitingForAuthor(novel.review_state)
+                              }
                               onOpenReview={setReviewModal}
                             />
                           </div>
@@ -1247,7 +1344,8 @@ export default function AdminDashboardPage() {
                               <span>ดูหน้าเรื่อง</span>
                             </Link>
 
-                            {novel.approval_status !== "approved" && (
+                            {novel.approval_status !== "approved" &&
+                              !isWaitingForAuthor(novel.review_state) && (
                               <button
                                 type="button"
                                 disabled={busyId === novel.id}
@@ -1259,7 +1357,8 @@ export default function AdminDashboardPage() {
                               </button>
                             )}
 
-                            {novel.approval_status !== "rejected" && (
+                            {novel.approval_status !== "approved" &&
+                              !isWaitingForAuthor(novel.review_state) && (
                               <button
                                 type="button"
                                 disabled={busyId === novel.id}
@@ -1273,7 +1372,7 @@ export default function AdminDashboardPage() {
                                 className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                               >
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>ไม่อนุมัติ</span>
+                                <span>ขอให้แก้ไข</span>
                               </button>
                             )}
 
@@ -1290,7 +1389,11 @@ export default function AdminDashboardPage() {
                               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              <span>ลบนิยาย</span>
+                              <span>
+                                {isWaitingForAuthor(novel.review_state)
+                                  ? "ปฏิเสธและลบ (ปิด Ticket)"
+                                  : "ลบนิยาย"}
+                              </span>
                             </button>
                           </div>
                         </div>
@@ -1372,10 +1475,18 @@ export default function AdminDashboardPage() {
                               )}
                             </p>
 
+                            <ReviewStateBadge
+                              state={chapter.review_state}
+                              note={chapter.changes_requested_note}
+                            />
+
                             <AiStatusBadgeAndButton
                               itemTitle={`${chapter.novels?.title || "นิยาย"} — ตอนที่ ${chapter.chapter_number}${chapter.title ? ` - ${chapter.title}` : ""}`}
                               screening={chapterScreening}
-                              isPending={chapter.approval_status === "pending"}
+                              isPending={
+                                chapter.approval_status === "pending" &&
+                                !isWaitingForAuthor(chapter.review_state)
+                              }
                               onOpenReview={setReviewModal}
                             />
                           </div>
@@ -1390,7 +1501,8 @@ export default function AdminDashboardPage() {
                               <span>ดูตอน</span>
                             </Link>
 
-                            {chapter.approval_status !== "approved" && (
+                            {chapter.approval_status !== "approved" &&
+                              !isWaitingForAuthor(chapter.review_state) && (
                               <button
                                 type="button"
                                 disabled={busyId === chapter.id}
@@ -1402,21 +1514,37 @@ export default function AdminDashboardPage() {
                               </button>
                             )}
 
-                            {chapter.approval_status !== "rejected" && (
+                            {chapter.approval_status !== "approved" && (
                               <button
                                 type="button"
                                 disabled={busyId === chapter.id}
                                 onClick={() => {
                                   setReasonNote("");
                                   setActionModal({
-                                    mode: "reject_chapter",
+                                    mode: "delete_chapter",
                                     chapter,
                                   });
                                 }}
                                 className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                               >
                                 <XCircle className="w-3.5 h-3.5" />
-                                <span>ไม่อนุมัติ</span>
+                                <span>ปฏิเสธและลบ</span>
+                              </button>
+                            )}
+
+                            {chapter.approval_status !== "approved" &&
+                              !isWaitingForAuthor(chapter.review_state) && (
+                              <button
+                                type="button"
+                                disabled={busyId === chapter.id}
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({ mode: "reject_chapter", chapter });
+                                }}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>ขอให้แก้ไข</span>
                               </button>
                             )}
 
@@ -1479,10 +1607,18 @@ export default function AdminDashboardPage() {
                               )}
                             </p>
 
+                            <ReviewStateBadge
+                              state={ticket.review_state}
+                              note={ticket.changes_requested_note}
+                            />
+
                             <AiStatusBadgeAndButton
                               itemTitle={`${request.novelTitle} — ตอนที่ ${request.chapterNumber}${request.chapterTitle ? ` - ${request.chapterTitle}` : ""}`}
                               screening={reqScreening}
-                              isPending={ticket.status === "pending"}
+                              isPending={
+                                ticket.status === "pending" &&
+                                !isWaitingForAuthor(ticket.review_state)
+                              }
                               onOpenReview={setReviewModal}
                             />
                           </div>
@@ -1500,22 +1636,42 @@ export default function AdminDashboardPage() {
                                 })
                               }
                             />
-                            <button
-                              type="button"
-                              disabled={busyId === ticket.id}
-                              onClick={() => {
-                                setReasonNote("");
-                                setActionModal({
-                                  mode: "respond_ticket",
-                                  ticket,
-                                  decision: "approve",
-                                });
-                              }}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>ดำเนินการ</span>
-                            </button>
+                            {!isWaitingForAuthor(ticket.review_state) && (
+                              <button
+                                type="button"
+                                disabled={busyId === ticket.id}
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket,
+                                    decision: "approve",
+                                  });
+                                }}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>ดำเนินการ</span>
+                              </button>
+                            )}
+                            {!isWaitingForAuthor(ticket.review_state) && (
+                              <button
+                                type="button"
+                                disabled={busyId === ticket.id}
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket,
+                                    decision: "request_changes",
+                                  });
+                                }}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>ปฏิเสธให้แก้ไข</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={busyId === ticket.id}
@@ -1530,7 +1686,7 @@ export default function AdminDashboardPage() {
                               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
-                              <span>ปฏิเสธ</span>
+                              <span>ปฏิเสธและปิด Ticket</span>
                             </button>
                           </div>
                         </div>
@@ -1559,9 +1715,12 @@ export default function AdminDashboardPage() {
                       : t.details || "";
                     const [ticketDetailsHeading, ...ticketDetailsBody] =
                       ticketDetailsText.split("\n");
+                    const ticketWaiting = isWaitingForAuthor(t.review_state);
                     const ticketStatusLabel =
                       t.status === "pending"
-                        ? "รอดำเนินการ"
+                        ? ticketWaiting
+                          ? "รอผู้เขียนแก้ไข"
+                          : "รอดำเนินการ"
                         : t.status === "approved"
                           ? "ดำเนินการแล้ว"
                           : "ปฏิเสธแล้ว";
@@ -1653,7 +1812,12 @@ export default function AdminDashboardPage() {
                           />
                         )}
 
-                        {isChapterManageTicket && (
+                        <ReviewStateBadge
+                          state={t.review_state}
+                          note={t.changes_requested_note}
+                        />
+
+                        {isChapterManageTicket && !ticketWaiting && (
                           <AiStatusBadgeAndButton
                             itemTitle={t.title}
                             screening={ticketScreening}
@@ -1673,20 +1837,22 @@ export default function AdminDashboardPage() {
 
                         {t.type === "general" && t.status === "pending" && (
                           <div className="flex flex-wrap justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReasonNote("");
-                                setActionModal({
-                                  mode: "respond_ticket",
-                                  ticket: t,
-                                  decision: "approve",
-                                });
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 cursor-pointer"
-                            >
-                              ดำเนินการและปิด
-                            </button>
+                            {!ticketWaiting && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket: t,
+                                    decision: "approve",
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 cursor-pointer"
+                              >
+                                ดำเนินการและปิด
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -1699,8 +1865,24 @@ export default function AdminDashboardPage() {
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-600 cursor-pointer"
                             >
-                              ปฏิเสธคำขอ
+                              {ticketWaiting ? "ปฏิเสธและปิด Ticket" : "ปฏิเสธคำขอ"}
                             </button>
+                            {isChapterManageTicket && !ticketWaiting && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReasonNote("");
+                                  setActionModal({
+                                    mode: "respond_ticket",
+                                    ticket: t,
+                                    decision: "request_changes",
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-600 cursor-pointer"
+                              >
+                                ปฏิเสธให้แก้ไข
+                              </button>
+                            )}
                             {!ticketRequest && (
                               <button
                                 type="button"
@@ -2021,9 +2203,9 @@ export default function AdminDashboardPage() {
           >
             <h2 className="text-base font-bold text-[#f97316]">
               {actionModal.mode === "reject_novel" &&
-                `ไม่อนุมัติเรื่อง: ${actionModal.novel.title}`}
+                `ขอให้แก้ไขเรื่อง: ${actionModal.novel.title}`}
               {actionModal.mode === "reject_chapter" &&
-                `ไม่อนุมัติตอนที่ ${actionModal.chapter.chapter_number}`}
+                `ขอให้แก้ไขตอนที่ ${actionModal.chapter.chapter_number}`}
               {actionModal.mode === "delete_chapter" &&
                 `ยืนยันลบตอนที่ ${actionModal.chapter.chapter_number}`}
               {actionModal.mode === "delete_novel" &&
@@ -2037,6 +2219,9 @@ export default function AdminDashboardPage() {
                 actionModal.decision === "reject" &&
                 `ปฏิเสธคำขอ: ${actionModal.ticket.title}`}
               {actionModal.mode === "respond_ticket" &&
+                actionModal.decision === "request_changes" &&
+                `ขอให้แก้ไข: ${actionModal.ticket.title}`}
+              {actionModal.mode === "respond_ticket" &&
                 actionModal.decision === null &&
                 `ตอบกลับ Ticket: ${actionModal.ticket.title}`}
             </h2>
@@ -2045,10 +2230,15 @@ export default function AdminDashboardPage() {
               {actionModal.mode === "respond_ticket"
                 ? actionModal.decision === "approve"
                   ? "ระบบจะดำเนินการตามคำขอและปิด Ticket เมื่อสำเร็จ ข้อความถึงผู้ใช้ไม่บังคับ"
-                  : actionModal.decision === "reject"
+                  : actionModal.decision === "request_changes"
+                    ? "กดปุ่มเหตุผลด้านล่างเพื่อวางข้อความ (กดได้หลายข้อ แก้ไขต่อได้) ต้องระบุสิ่งที่ต้องแก้ก่อนส่ง — Ticket จะยังเปิดอยู่"
+                    : actionModal.decision === "reject"
                     ? "คำขอจะถูกปฏิเสธและปิด Ticket โดยไม่มีการเปลี่ยนแปลงข้อมูล"
                     : "ข้อความนี้จะถูกส่งไปยัง Ticket ของผู้ใช้และเปลี่ยนสถานะเป็นปิดแล้ว"
-                : "ข้อความนี้จะถูกส่งไปยังกล่องแจ้งเตือนของเจ้าของผลงาน/ผู้ใช้แบบทางเดียวเพื่อให้ทราบเหตุผล"}
+                : actionModal.mode === "reject_novel" ||
+                    actionModal.mode === "reject_chapter"
+                  ? "กดปุ่มเหตุผลด้านล่างเพื่อวางข้อความ (กดได้หลายข้อ แก้ไขต่อได้) ต้องระบุสิ่งที่ต้องแก้ก่อนส่ง — รายการจะไปอยู่แท็บ \"ไม่อนุมัติ\" และ Ticket ยังเปิดอยู่"
+                  : "ข้อความนี้จะถูกส่งไปยังกล่องแจ้งเตือนของเจ้าของผลงาน/ผู้ใช้แบบทางเดียวเพื่อให้ทราบเหตุผล"}
             </p>
 
             <form onSubmit={handleConfirmActionWithNote} className="space-y-3">
@@ -2124,7 +2314,23 @@ export default function AdminDashboardPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={Boolean(busyId)}
+                  disabled={
+                    Boolean(busyId) ||
+                    (!reasonNote.trim() &&
+                      !(
+                        actionModal.mode === "respond_ticket" &&
+                        actionModal.decision === "approve"
+                      ))
+                  }
+                  title={
+                    !reasonNote.trim() &&
+                    !(
+                      actionModal.mode === "respond_ticket" &&
+                      actionModal.decision === "approve"
+                    )
+                      ? "ต้องระบุเหตุผลก่อนส่ง"
+                      : undefined
+                  }
                   className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#f97316] hover:bg-orange-600 text-xs font-bold text-white transition disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
@@ -2136,7 +2342,9 @@ export default function AdminDashboardPage() {
                           ? "ดำเนินการและปิด Ticket"
                           : actionModal.decision === "reject"
                             ? "ปฏิเสธและปิด Ticket"
-                            : "ส่งคำตอบและปิด Ticket"
+                            : actionModal.decision === "request_changes"
+                              ? "ส่งกลับให้แก้ไข (เปิด Ticket ต่อ)"
+                              : "ส่งคำตอบและปิด Ticket"
                         : "ยืนยันและส่งข้อความแจ้งเตือน"}
                   </span>
                 </button>

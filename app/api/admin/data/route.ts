@@ -6,6 +6,7 @@ import {
   parseTicketRequestDetails,
   ticketRequestLabelFromTitle,
 } from "@/lib/ticketRequests";
+import { ticketDetailsDigest } from "@/lib/ticketDigest";
 import { scanLanguages, type LanguageAlert } from "@/lib/languageScan";
 import { scanProfanity, type ProfanityAlert } from "@/lib/profanity";
 import { scanSpam, type SpamAlert } from "@/lib/spamScan";
@@ -43,8 +44,10 @@ const screeningCache = new Map<string, ScreeningCacheEntry>();
 type AdminAction =
   | { action: "approve_novel"; novelId: string }
   | { action: "reject_novel"; novelId: string; note: string }
+  | { action: "request_novel_changes"; novelId: string; note: string }
   | { action: "approve_chapter"; chapterId: string }
   | { action: "reject_chapter"; chapterId: string; note: string }
+  | { action: "request_chapter_changes"; chapterId: string; note: string }
   | { action: "delete_chapter"; chapterId: string; note: string }
   | { action: "delete_novel"; novelId: string; note: string }
   | { action: "delete_comment"; commentId: string; note: string }
@@ -52,7 +55,7 @@ type AdminAction =
   | {
       action: "process_ticket_request";
       ticketId: string;
-      decision: "approve" | "reject";
+      decision: "approve" | "reject" | "request_changes";
       note: string | null;
     };
 
@@ -502,7 +505,7 @@ function digestText(value: string): string {
 async function syncNovelApprovalTicket(
   client: SupabaseClient,
   novelId: string,
-  status: "approved" | "rejected",
+  status: ApprovalStatus,
   adminNote: string | null
 ) {
   const { error } = await client
@@ -513,10 +516,79 @@ async function syncNovelApprovalTicket(
       updated_at: new Date().toISOString(),
     })
     .eq("type", "publish_novel")
-    .eq("target_id", novelId);
+    .eq("target_id", novelId)
+    .eq("status", "pending");
 
   return error;
 }
+
+/**
+ * สถานะ "ขอให้แก้ไขแล้ว" (ยังเป็น pending และเปิด Ticket ค้างไว้)
+ * - awaiting_author : แอดมินขอให้แก้แล้ว ผู้เขียนยังไม่แก้ → ห้ามอนุมัติ/ขอแก้ซ้ำ
+ * - author_edited   : ผู้เขียนแก้เนื้อหาแล้ว (เทียบ digest กับตอนที่ขอให้แก้) → ตรวจซ้ำได้
+ * (Ticket คำขอใช้ Ticket เดิมตลอด: ผู้เขียนส่งฉบับแก้ไขเข้า Ticket เดิมผ่าน /api/tickets/resubmit)
+ * เทียบการแก้ด้วย digest ของเนื้อหา ไม่ต้องเรียก AI
+ */
+type ReviewState =
+  | "awaiting_author"
+  | "author_edited"
+  | null;
+
+function novelContentDigest(novel: {
+  title: string;
+  author: string | null;
+  synopsis: string | null;
+  cover_url: string | null;
+  is_nsfw: boolean | null;
+}): string {
+  return digestText(
+    JSON.stringify([
+      novel.title,
+      novel.author ?? "",
+      novel.synopsis ?? "",
+      novel.cover_url ?? "",
+      Boolean(novel.is_nsfw),
+    ])
+  );
+}
+
+function chapterContentDigest(chapter: {
+  chapter_number: number;
+  title: string | null;
+  content: string | null;
+}): string {
+  return digestText(
+    JSON.stringify([
+      chapter.chapter_number,
+      chapter.title ?? "",
+      chapter.content ?? "",
+    ])
+  );
+}
+
+function contentReviewState(
+  approvalStatus: ApprovalStatus,
+  changesRequestedAt: string | null | undefined,
+  storedDigest: string | null | undefined,
+  currentDigest: string
+): ReviewState {
+  if (approvalStatus !== "pending" || !changesRequestedAt) return null;
+  return storedDigest && storedDigest === currentDigest
+    ? "awaiting_author"
+    : "author_edited";
+}
+
+const CHANGES_ALREADY_REQUESTED_MESSAGE =
+  "ขอให้แก้ไขรายการนี้ไปแล้ว กำลังรอผู้เขียนแก้ไข (ยังกดอนุมัติหรือขอแก้ซ้ำไม่ได้ จนกว่าผู้เขียนจะแก้ไข)";
+const WAITING_FOR_AUTHOR_MESSAGE =
+  "รายการนี้ยังรอผู้เขียนแก้ไขตามที่ขอ จึงยังอนุมัติไม่ได้ — ถ้าไม่ต้องการรอ ให้กดปฏิเสธ/ลบเพื่อปิด Ticket";
+const ALREADY_APPROVED_MESSAGE = "รายการนี้ได้รับการอนุมัติไปแล้ว";
+
+const CLEAR_CHANGE_REQUEST = {
+  changes_requested_at: null,
+  changes_requested_note: null,
+  changes_requested_digest: null,
+};
 
 function parseAction(value: unknown): AdminAction | null {
   if (!isRecord(value) || typeof value.action !== "string") return null;
@@ -531,6 +603,7 @@ function parseAction(value: unknown): AdminAction | null {
       return chapterId ? { action: value.action, chapterId } : null;
     }
     case "reject_novel":
+    case "request_novel_changes":
     case "delete_novel": {
       const novelId = nonEmptyString(value.novelId);
       const note = actionNote(value.note);
@@ -539,6 +612,13 @@ function parseAction(value: unknown): AdminAction | null {
         : null;
     }
     case "reject_chapter": {
+      const chapterId = nonEmptyString(value.chapterId);
+      const note = actionNote(value.note);
+      return chapterId && note
+        ? { action: value.action, chapterId, note }
+        : null;
+    }
+    case "request_chapter_changes": {
       const chapterId = nonEmptyString(value.chapterId);
       const note = actionNote(value.note);
       return chapterId && note
@@ -572,7 +652,7 @@ function parseAction(value: unknown): AdminAction | null {
       const decision = value.decision;
       return ticketId &&
         note !== undefined &&
-        (decision === "approve" || decision === "reject") &&
+        (decision === "approve" || decision === "reject" || decision === "request_changes") &&
         (decision === "approve" || note !== null)
         ? { action: value.action, ticketId, decision, note }
         : null;
@@ -645,19 +725,19 @@ export async function GET(request: NextRequest) {
       authorization.client
         .from("novels")
         .select(
-          "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, providers(name, owner_id)"
+          "id, provider_id, title, author, synopsis, cover_url, status, approval_status, is_nsfw, created_at, changes_requested_at, changes_requested_note, changes_requested_digest, providers(name, owner_id)"
         )
         .order("created_at", { ascending: false }),
       authorization.client
         .from("chapters")
         .select(
-          "id, novel_id, chapter_number, title, content, approval_status, views, published_at, novels(title)"
+          "id, novel_id, chapter_number, title, content, approval_status, views, published_at, changes_requested_at, changes_requested_note, changes_requested_digest, novels(title)"
         )
         .order("published_at", { ascending: false }),
       authorization.client
         .from("tickets")
         .select(
-          "id, user_id, type, target_id, title, details, status, admin_note, created_at, profiles!tickets_user_id_fkey(display_name)"
+          "id, user_id, type, target_id, title, details, status, admin_note, created_at, changes_requested_at, changes_requested_note, changes_requested_digest, profiles!tickets_user_id_fkey(display_name)"
         )
         .order("created_at", { ascending: false }),
       authorization.client
@@ -681,20 +761,67 @@ export async function GET(request: NextRequest) {
     usersRes.error;
   if (error) return databaseError(error.message);
 
-  const normalizedNovels = (novelsRes.data ?? []).map((novel) => ({
-    ...novel,
-    providers: firstRelation(novel.providers),
-  }));
+  const normalizedNovels = (novelsRes.data ?? []).map((novel) => {
+    const stored = novel as typeof novel & {
+      changes_requested_digest?: string | null;
+    };
+    const reviewState = contentReviewState(
+      novel.approval_status,
+      novel.changes_requested_at,
+      stored.changes_requested_digest,
+      novelContentDigest(novel)
+    );
+    const rest = { ...novel } as Record<string, unknown>;
+    Reflect.deleteProperty(rest, "changes_requested_digest");
+    return {
+      ...(rest as Omit<typeof novel, "providers">),
+      providers: firstRelation(novel.providers),
+      review_state: reviewState,
+    };
+  });
 
-  const normalizedChapters = (chaptersRes.data ?? []).map((chapter) => ({
-    ...chapter,
-    novels: firstRelation(chapter.novels),
-  }));
+  const normalizedChapters = (chaptersRes.data ?? []).map((chapter) => {
+    const stored = chapter as typeof chapter & {
+      changes_requested_digest?: string | null;
+    };
+    const reviewState = contentReviewState(
+      chapter.approval_status,
+      chapter.changes_requested_at,
+      stored.changes_requested_digest,
+      chapterContentDigest({
+        chapter_number: chapter.chapter_number,
+        title: chapter.title,
+        content: (chapter as { content?: string | null }).content ?? null,
+      })
+    );
+    const rest = { ...chapter } as Record<string, unknown>;
+    Reflect.deleteProperty(rest, "changes_requested_digest");
+    return {
+      ...(rest as Omit<typeof chapter, "novels">),
+      novels: firstRelation(chapter.novels),
+      review_state: reviewState,
+    };
+  });
 
-  const normalizedTickets = (ticketsRes.data ?? []).map((ticket) => ({
-    ...ticket,
-    profiles: firstRelation(ticket.profiles),
-  }));
+  // Ticket คำขอ: เทียบ digest ของ details ตอนขอให้แก้ กับ details ปัจจุบัน (ผู้เขียนส่งฉบับแก้ไขเข้า Ticket เดิม)
+  const normalizedTickets = (ticketsRes.data ?? []).map((ticket) => {
+    const stored = ticket as typeof ticket & {
+      changes_requested_digest?: string | null;
+    };
+    const reviewState = contentReviewState(
+      ticket.type === "general" ? ticket.status : "approved",
+      ticket.changes_requested_at,
+      stored.changes_requested_digest,
+      ticketDetailsDigest(ticket.details)
+    );
+    const rest = { ...ticket } as Record<string, unknown>;
+    Reflect.deleteProperty(rest, "changes_requested_digest");
+    return {
+      ...(rest as Omit<typeof ticket, "profiles">),
+      profiles: firstRelation(ticket.profiles),
+      review_state: reviewState,
+    };
+  });
 
   type AutoScreenTask = {
     uiKey: string;
@@ -725,8 +852,13 @@ export async function GET(request: NextRequest) {
     });
   };
 
+  // รายการที่กำลังรอผู้เขียนแก้ (ยังไม่ได้แก้) ไม่ต้องกรองด้วย AI — กรองอีกครั้งเมื่อผู้เขียนแก้แล้วเท่านั้น
+  const isWaitingForAuthor = (state: ReviewState) =>
+    state === "awaiting_author";
+
   for (const novel of normalizedNovels) {
     if (novel.approval_status !== "pending") continue;
+    if (isWaitingForAuthor(novel.review_state)) continue;
     addTask(
       `novel:${novel.id}`,
       [
@@ -743,6 +875,7 @@ export async function GET(request: NextRequest) {
 
   for (const chapter of normalizedChapters) {
     if (chapter.approval_status !== "pending") continue;
+    if (isWaitingForAuthor(chapter.review_state)) continue;
     const rawChapter = chapter as { content?: string | null };
     addTask(
       `chapter:${chapter.id}`,
@@ -760,6 +893,7 @@ export async function GET(request: NextRequest) {
 
   for (const ticket of normalizedTickets) {
     if (ticket.type !== "general" || ticket.status !== "pending") continue;
+    if (isWaitingForAuthor(ticket.review_state)) continue;
     const parsedRequest = parseTicketRequestDetails(ticket.details);
 
     if (parsedRequest?.kind === "manage_chapter") {
@@ -871,10 +1005,16 @@ export async function POST(request: NextRequest) {
 
   const client = authorization.client;
 
-  if (action.action === "approve_novel" || action.action === "reject_novel") {
+  if (
+    action.action === "approve_novel" ||
+    action.action === "reject_novel" ||
+    action.action === "request_novel_changes"
+  ) {
     const { data: novel, error: novelError } = await client
       .from("novels")
-      .select("id, title, providers(owner_id)")
+      .select(
+        "id, title, author, synopsis, cover_url, is_nsfw, approval_status, changes_requested_at, changes_requested_digest, providers(owner_id)"
+      )
       .eq("id", action.novelId)
       .maybeSingle();
 
@@ -886,13 +1026,53 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const status =
-      action.action === "approve_novel" ? "approved" : "rejected";
+    // กันกดซ้ำ: อนุมัติแล้วห้ามอนุมัติ/ขอแก้อีก, ขอแก้แล้วต้องรอผู้เขียนแก้ก่อนจึงอนุมัติหรือขอแก้ซ้ำได้
+    if (
+      action.action !== "reject_novel" &&
+      novel.approval_status === "approved"
+    ) {
+      return NextResponse.json(
+        { message: ALREADY_APPROVED_MESSAGE },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const novelWaitingForAuthor =
+      contentReviewState(
+        novel.approval_status,
+        novel.changes_requested_at,
+        novel.changes_requested_digest,
+        novelContentDigest(novel)
+      ) === "awaiting_author";
+    if (novelWaitingForAuthor && action.action !== "reject_novel") {
+      return NextResponse.json(
+        {
+          message:
+            action.action === "request_novel_changes"
+              ? CHANGES_ALREADY_REQUESTED_MESSAGE
+              : WAITING_FOR_AUTHOR_MESSAGE,
+        },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const status: ApprovalStatus =
+      action.action === "approve_novel"
+        ? "approved"
+        : action.action === "request_novel_changes"
+          ? "pending"
+          : "rejected";
     const { error: updateError } = await client
       .from("novels")
       .update({
         approval_status: status,
         updated_at: new Date().toISOString(),
+        ...(action.action === "request_novel_changes"
+          ? {
+              changes_requested_at: new Date().toISOString(),
+              changes_requested_note: action.note,
+              changes_requested_digest: novelContentDigest(novel),
+            }
+          : CLEAR_CHANGE_REQUEST),
       })
       .eq("id", action.novelId);
 
@@ -902,7 +1082,7 @@ export async function POST(request: NextRequest) {
       client,
       novel.id,
       status,
-      action.action === "reject_novel" ? action.note : null
+      action.action === "approve_novel" ? null : action.note
     );
     if (ticketSyncError) return databaseError(ticketSyncError.message);
 
@@ -914,7 +1094,9 @@ export async function POST(request: NextRequest) {
         title:
           action.action === "approve_novel"
             ? `อนุมัติเรื่อง: ${novel.title}`
-            : `ไม่อนุมัติเรื่อง: ${novel.title}`,
+            : action.action === "request_novel_changes"
+              ? `ขอให้แก้ไขนิยาย: ${novel.title}`
+              : `ไม่อนุมัติเรื่อง: ${novel.title}`,
         adminNote:
           action.action === "approve_novel"
             ? "ผลงานของคุณผ่านการตรวจสอบและเผยแพร่บน OriginTOON เรียบร้อยแล้ว"
@@ -924,14 +1106,11 @@ export async function POST(request: NextRequest) {
 
       if (noticeError) return databaseError(noticeError);
     }
-  } else if (
-    action.action === "approve_chapter" ||
-    action.action === "reject_chapter"
-  ) {
+  } else if (action.action === "request_chapter_changes") {
     const { data: chapter, error: chapterError } = await client
       .from("chapters")
       .select(
-        "id, novel_id, chapter_number, title, novels(title, providers(owner_id))"
+        "id, novel_id, chapter_number, title, content, approval_status, changes_requested_at, changes_requested_digest, novels(title, providers(owner_id))"
       )
       .eq("id", action.chapterId)
       .maybeSingle();
@@ -943,18 +1122,102 @@ export async function POST(request: NextRequest) {
         { status: 404, headers: { "Cache-Control": "no-store" } }
       );
     }
+    if (chapter.approval_status === "approved") {
+      return NextResponse.json(
+        { message: ALREADY_APPROVED_MESSAGE },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const chapterDigest = chapterContentDigest(chapter);
+    if (
+      contentReviewState(
+        chapter.approval_status,
+        chapter.changes_requested_at,
+        chapter.changes_requested_digest,
+        chapterDigest
+      ) === "awaiting_author"
+    ) {
+      return NextResponse.json(
+        { message: CHANGES_ALREADY_REQUESTED_MESSAGE },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
+      );
+    }
 
-    const status =
-      action.action === "approve_chapter" ? "approved" : "rejected";
     const { error: updateError } = await client
       .from("chapters")
       .update({
-        approval_status: status,
-        ...(status === "approved"
-          ? { published_at: new Date().toISOString() }
-          : {}),
+        approval_status: "pending",
+        changes_requested_at: new Date().toISOString(),
+        changes_requested_note: action.note,
+        changes_requested_digest: chapterDigest,
       })
-      .eq("id", action.chapterId);
+      .eq("id", chapter.id);
+    if (updateError) return databaseError(updateError.message);
+
+    const novel = firstRelation(chapter.novels);
+    const provider = novel ? firstRelation(novel.providers) : null;
+    if (provider?.owner_id) {
+      const noticeError = await sendOneWayAdminNotice(client, {
+        recipientUserId: provider.owner_id,
+        targetId: chapter.id,
+        title: `ขอให้แก้ไขตอนที่ ${chapter.chapter_number}${chapter.title ? ` - ${chapter.title}` : ""}`,
+        adminNote: `กรุณาแก้ไขตอนในเรื่อง "${novel?.title || "นิยาย"}" ตามข้อเสนอแนะ: ${action.note}`,
+        status: "pending",
+      });
+      if (noticeError) return databaseError(noticeError);
+    }
+  } else if (
+    action.action === "approve_chapter" ||
+    action.action === "reject_chapter"
+  ) {
+    const { data: chapter, error: chapterError } = await client
+      .from("chapters")
+      .select(
+        "id, novel_id, chapter_number, title, content, approval_status, changes_requested_at, changes_requested_digest, novels(title, providers(owner_id))"
+      )
+      .eq("id", action.chapterId)
+      .maybeSingle();
+
+    if (chapterError) return databaseError(chapterError.message);
+    if (!chapter) {
+      return NextResponse.json(
+        { message: "ไม่พบตอนที่ต้องการดำเนินการ" },
+        { status: 404, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    if (action.action === "approve_chapter") {
+      if (chapter.approval_status === "approved") {
+        return NextResponse.json(
+          { message: ALREADY_APPROVED_MESSAGE },
+          { status: 409, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (
+        contentReviewState(
+          chapter.approval_status,
+          chapter.changes_requested_at,
+          chapter.changes_requested_digest,
+          chapterContentDigest(chapter)
+        ) === "awaiting_author"
+      ) {
+        return NextResponse.json(
+          { message: WAITING_FOR_AUTHOR_MESSAGE },
+          { status: 409, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+
+    const status = action.action === "approve_chapter" ? "approved" : "rejected";
+    const { error: updateError } = action.action === "approve_chapter"
+      ? await client
+          .from("chapters")
+          .update({
+            approval_status: status,
+            published_at: new Date().toISOString(),
+            ...CLEAR_CHANGE_REQUEST,
+          })
+          .eq("id", action.chapterId)
+      : await client.from("chapters").delete().eq("id", action.chapterId);
 
     if (updateError) return databaseError(updateError.message);
 
@@ -967,6 +1230,7 @@ export async function POST(request: NextRequest) {
       const novelTitle = novel?.title || "นิยาย";
       const noticeError = await sendOneWayAdminNotice(client, {
         recipientUserId: provider.owner_id,
+        targetId: chapter.id,
         title:
           action.action === "approve_chapter"
             ? `อนุมัติตอน: ${chapterLabel}`
@@ -1012,6 +1276,7 @@ export async function POST(request: NextRequest) {
       }`;
       const noticeError = await sendOneWayAdminNotice(client, {
         recipientUserId: provider.owner_id,
+        targetId: chapter.id,
         title: `แจ้งลบตอน: ${chapterLabel}`,
         adminNote: `ตอน "${chapterLabel}" ในเรื่อง "${novel?.title || "นิยาย"}" ถูกลบโดยแอดมิน: ${action.note}`,
       });
@@ -1127,7 +1392,9 @@ export async function POST(request: NextRequest) {
   } else if (action.action === "process_ticket_request") {
     const { data: ticket, error: ticketError } = await client
       .from("tickets")
-      .select("id, user_id, type, status, title, details")
+      .select(
+        "id, user_id, type, status, title, details, changes_requested_at, changes_requested_digest"
+      )
       .eq("id", action.ticketId)
       .maybeSingle();
 
@@ -1154,6 +1421,64 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { message: "ข้อมูลคำขอใน Ticket ไม่ถูกต้อง" },
         { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const ticketWaitingForAuthor =
+      contentReviewState(
+        "pending",
+        ticket.changes_requested_at,
+        ticket.changes_requested_digest,
+        ticketDetailsDigest(ticket.details)
+      ) === "awaiting_author";
+
+    if (action.decision === "request_changes") {
+      if (action.note === null) {
+        return NextResponse.json(
+          { message: "กรุณาระบุสิ่งที่ต้องแก้ไข" },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (ticketWaitingForAuthor) {
+        return NextResponse.json(
+          { message: CHANGES_ALREADY_REQUESTED_MESSAGE },
+          { status: 409, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      const { data: updatedTicket, error: updateTicketError } = await client
+        .from("tickets")
+        .update({
+          admin_note: action.note,
+          changes_requested_at: new Date().toISOString(),
+          changes_requested_note: action.note,
+          changes_requested_digest: ticketDetailsDigest(ticket.details),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", ticket.id)
+        .eq("status", "pending")
+        .select("id")
+        .maybeSingle();
+      if (updateTicketError) return databaseError(updateTicketError.message);
+      if (!updatedTicket) {
+        return NextResponse.json(
+          { message: "Ticket นี้ถูกดำเนินการแล้ว" },
+          { status: 409, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      const noticeError = await sendOneWayAdminNotice(client, {
+        recipientUserId: ticket.user_id,
+        title: `กรุณาแก้ไขคำขอ: ${ticket.title}`,
+        adminNote: `กรุณาแก้ไขตามข้อเสนอแนะและส่งคำขออีกครั้ง: ${action.note}`,
+        status: "rejected",
+      });
+      if (noticeError) return databaseError(noticeError);
+      return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (action.decision === "approve" && ticketWaitingForAuthor) {
+      return NextResponse.json(
+        { message: WAITING_FOR_AUTHOR_MESSAGE },
+        { status: 409, headers: { "Cache-Control": "no-store" } }
       );
     }
 

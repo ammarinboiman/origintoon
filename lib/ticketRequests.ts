@@ -263,6 +263,7 @@ interface PendingTicketLookupClient {
               title: string;
               details: string | null;
               created_at: string;
+              changes_requested_at: string | null;
             }> | null;
             error: { message: string } | null;
           }>;
@@ -285,7 +286,7 @@ export async function findPendingDuplicateTicket(
   const key = ticketRequestDuplicateKey(request);
   const { data, error } = await (client as PendingTicketLookupClient)
     .from("tickets")
-    .select("id, title, details, created_at")
+    .select("id, title, details, created_at, changes_requested_at")
     .eq("user_id", userId)
     .eq("status", "pending")
     .like("details", `%"novelId":${JSON.stringify(request.novelId)}%`);
@@ -293,6 +294,9 @@ export async function findPendingDuplicateTicket(
   if (error || !data) return null;
 
   for (const row of data) {
+    // Ticket ที่แอดมินขอให้แก้ไข ไม่ใช่คำขอซ้ำ — ผู้เขียนส่งฉบับแก้ไขเข้า Ticket เดิมได้
+    // (ดู resubmitChangesRequestedTicket)
+    if (row.changes_requested_at) continue;
     const existing = parseTicketRequestDetails(row.details);
     if (existing && ticketRequestDuplicateKey(existing) === key) {
       return { id: row.id, title: row.title, created_at: row.created_at };
@@ -307,4 +311,46 @@ export function duplicateTicketMessage(existing: {
 }): string {
   const sentAt = new Date(existing.created_at).toLocaleString("th-TH");
   return `คุณส่งคำขอนี้ไปแล้วและยังรอแอดมินตรวจสอบอยู่ ("${existing.title}" ส่งเมื่อ ${sentAt}) ไม่ต้องส่งซ้ำ ถ้าต้องการแก้ไขให้รอผลก่อน`;
+}
+
+/**
+ * ถ้ามี Ticket เดิมที่แอดมินขอให้แก้ไข → ส่งฉบับแก้ไขเข้า Ticket เดิม (ไม่เปิดใหม่)
+ * คืน "resubmitted" เมื่ออัปเดต Ticket เดิมสำเร็จ, "none" เมื่อไม่มี Ticket ที่รอแก้ (ให้เปิดใหม่ตามปกติ)
+ * โยน Error พร้อมข้อความภาษาไทยเมื่อยังไม่ได้แก้เนื้อหา
+ */
+export async function resubmitChangesRequestedTicket(
+  client: unknown,
+  request: TicketRequest,
+  title: string
+): Promise<"resubmitted" | "none"> {
+  const auth = (
+    client as {
+      auth: {
+        getSession: () => Promise<{
+          data: { session: { access_token: string } | null };
+        }>;
+      };
+    }
+  ).auth;
+  const { data } = await auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) return "none";
+
+  const response = await fetch("/api/tickets/resubmit", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ title, details: JSON.stringify(request) }),
+    cache: "no-store",
+  });
+  const result = (await response.json().catch(() => null)) as {
+    resubmitted?: boolean;
+    message?: string;
+  } | null;
+  if (!response.ok) {
+    throw new Error(result?.message || "ส่งฉบับแก้ไขไม่สำเร็จ");
+  }
+  return result?.resubmitted ? "resubmitted" : "none";
 }
